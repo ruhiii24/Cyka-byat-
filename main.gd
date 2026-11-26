@@ -1,0 +1,387 @@
+extends Node3D
+# Stylised world matching the reference video: toon shading, lime grass island with brown
+# cliffs over a blue sea, soft pastel sky with drifting clouds, swaying grass, flower spikes.
+# Everything is built in code. Player spawns at (0,1,4) facing -Z.
+
+const GRASS := Color("a8e34b")
+const DIRT := Color("b27a4e")
+const STONE := Color("9aa3c0")
+const WOOD := Color("b07a52")
+const LEAF := Color("5fae3d")
+const BUSH := Color("6bb046")
+const SEA := Color("3f9be0")
+const HORIZON := Color("dbe8f7")
+
+const ISLAND := 180.0
+var clouds: Array[Node3D] = []
+
+func _ready() -> void:
+	seed(7)
+	_add_environment()
+	_add_sea()
+	_add_clouds()
+	_add_box(Vector3(0, -3, 0), Vector3(ISLAND, 6, ISLAND), Vector3.ZERO, DIRT, true)   # island
+
+	_ledge_tests()
+	_stairs_ramp_tower()
+	_terraced_mountain(Vector3(0, 0, -45), 6, 26.0)
+	_scenery_peaks()
+	_bridge_and_gate()
+	_stepping_stones()
+	_pond_and_forest()
+	_add_grass_and_flowers()
+
+	var touch := preload("res://touch_controls.gd").new()
+	add_child(touch)
+	var player := preload("res://player.gd").new()
+	player.position = Vector3(0, 1, 4)
+	player.touch = touch
+	add_child(player)
+
+func _process(delta: float) -> void:
+	for c in clouds:
+		c.position.x += delta * 1.2
+		if c.position.x > 220.0:
+			c.position.x = -220.0
+
+# --- Structures --------------------------------------------------------------
+
+func _ledge_tests() -> void:
+	_add_box(Vector3(4, 0.75, -4), Vector3(3, 1.5, 3), Vector3.ZERO, DIRT, true)
+	_add_box(Vector3(-4, 0.75, -4), Vector3(3, 1.5, 3), Vector3(0, 34, 0), DIRT, true)   # rotated
+	_add_box(Vector3(0, 0.75, -10), Vector3(4, 1.5, 2), Vector3(0, 17, 0), DIRT, true)
+
+func _stairs_ramp_tower() -> void:
+	for i in 8:   # 0.6 m steps: jump up each one
+		_add_box(Vector3(14 + i * 1.2, 0.3 + i * 0.6, -4), Vector3(1.2, 0.6 + i * 1.2, 5), Vector3.ZERO, WOOD)
+	_add_box(Vector3(14, 1.0, 6), Vector3(10, 0.5, 5), Vector3(0, 0, 25), DIRT, true)   # walkable ramp
+	var h := 0.0
+	for i in 5:   # tower of 1.5 m tiers: grab each ledge in turn
+		var s := 6.0 - i * 0.9
+		_add_box(Vector3(24, h + 0.75, 2), Vector3(s, 1.5, s), Vector3(0, i * 20, 0), DIRT, true)
+		h += 1.5
+
+func _terraced_mountain(center: Vector3, tiers: int, base: float) -> void:
+	var h := 0.0
+	for i in tiers:
+		var s := base - i * 4.0
+		var off := Vector3(sin(i * 1.3), 0, cos(i * 1.3)) * 1.2
+		_add_box(center + off + Vector3(0, h + 0.75, 0), Vector3(s, 1.5, s), Vector3(0, i * 21, 0), DIRT.lightened(i * 0.03), true)
+		h += 1.5
+
+func _scenery_peaks() -> void:
+	var spots := [Vector3(-60, 0, -70), Vector3(55, 0, -75), Vector3(-30, 0, -78), Vector3(75, 0, -30), Vector3(-75, 0, -20), Vector3(30, 0, -80)]
+	for p in spots:
+		_add_cone(p, randf_range(14.0, 20.0), randf_range(30.0, 48.0), GRASS.darkened(0.1 + randf() * 0.1))
+
+func _bridge_and_gate() -> void:
+	_add_box(Vector3(-14, 1.5, 12), Vector3(3, 3, 3), Vector3.ZERO, DIRT, true)
+	_add_box(Vector3(-14, 1.5, 28), Vector3(3, 3, 3), Vector3.ZERO, DIRT, true)
+	_add_box(Vector3(-14, 2.85, 20), Vector3(1.4, 0.3, 13), Vector3.ZERO, WOOD)
+	_add_box(Vector3(-17.5, 0.75, 12), Vector3(3, 1.5, 3), Vector3.ZERO, DIRT, true)
+	_add_box(Vector3(-26, 2.5, 6), Vector3(1.5, 5, 1.5), Vector3.ZERO, STONE)
+	_add_box(Vector3(-20, 2.5, 6), Vector3(1.5, 5, 1.5), Vector3.ZERO, STONE)
+	_add_box(Vector3(-23, 5.25, 6), Vector3(9, 1.5, 2), Vector3.ZERO, STONE)
+
+func _stepping_stones() -> void:
+	for i in 7:   # floating platforms spiralling up: a jump challenge
+		var a := i * 0.9
+		var pos := Vector3(30 + cos(a) * 9.0, 1.0 + i * 0.9, 20 + sin(a) * 9.0)
+		_add_box(pos, Vector3(2.6, 0.4, 2.6), Vector3(0, i * 25, 0), DIRT, true)
+
+func _pond_and_forest() -> void:
+	var pond := MeshInstance3D.new()
+	var pm := CylinderMesh.new()
+	pm.top_radius = 7.0
+	pm.bottom_radius = 7.0
+	pm.height = 0.05
+	pond.mesh = pm
+	pond.material_override = _toon(Color("66b8f0"))
+	pond.position = Vector3(-32, 0.03, -10)
+	add_child(pond)
+	for i in 45:
+		var p := Vector3(randf_range(-55, -18), 0, randf_range(-30, 35))
+		if Vector2(p.x + 32, p.z + 10).length() < 9.5:
+			continue
+		_add_tree(p)
+	for i in 14:
+		_add_rock(Vector3(randf_range(-50, 50), 0, randf_range(10, 45)))
+	for i in 30:   # round bushes like the one at the cliff edge in the video
+		var p := Vector3(randf_range(-45, 45), 0, randf_range(-28, 40))
+		if _blocked(p):
+			continue
+		var b := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		var r := randf_range(0.5, 1.0)
+		sm.radius = r
+		sm.height = r * 1.4
+		b.mesh = sm
+		b.material_override = _toon(BUSH.darkened(randf() * 0.15))
+		b.position = p + Vector3(0, r * 0.3, 0)
+		add_child(b)
+
+# --- Grass and flowers -------------------------------------------------------
+
+func _blocked(p: Vector3) -> bool:
+	# Keep grass and bushes out of big solid structures and the pond.
+	if p.z < -30.0 and absf(p.x) < 16.0:
+		return true
+	if Vector2(p.x + 32, p.z + 10).length() < 8.5:
+		return true
+	if absf(p.x - 24.0) < 3.5 and absf(p.z - 2.0) < 3.5:
+		return true
+	if p.x > 12.0 and p.x < 25.0 and absf(p.z + 4.0) < 3.0:
+		return true
+	return false
+
+func _add_grass_and_flowers() -> void:
+	# Blade: three crossed triangles, 1 m tall, origin at the base.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 3:
+		var a := k * PI / 3.0
+		var d := Vector3(cos(a), 0, sin(a)) * 0.09
+		st.set_uv(Vector2(0, 0))
+		st.add_vertex(-d)
+		st.set_uv(Vector2(1, 0))
+		st.add_vertex(d)
+		st.set_uv(Vector2(0.5, 1))
+		st.add_vertex(Vector3(0, 1, 0))
+	var blade := st.commit()
+
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode cull_disabled, unshaded;
+uniform vec3 base_color : source_color = vec3(0.45, 0.74, 0.14);
+uniform vec3 tip_color : source_color = vec3(0.80, 0.96, 0.33);
+void vertex() {
+	vec3 wp = MODEL_MATRIX[3].xyz;
+	VERTEX.x += sin(TIME * 1.6 + wp.x * 0.7 + wp.z * 0.5) * 0.14 * UV.y;
+}
+void fragment() {
+	ALBEDO = mix(base_color, tip_color, UV.y);
+}
+"""
+	var gmat := ShaderMaterial.new()
+	gmat.shader = shader
+
+	var gt: Array[Transform3D] = []
+	for i in 9000:
+		var p := Vector3(randf_range(-48, 48), 0, randf_range(-45, 50))
+		if _blocked(p):
+			continue
+		var h := randf_range(0.5, 1.3)
+		var w := randf_range(0.8, 1.5)
+		gt.append(Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3(w, h, w)), p))
+	var gmm := MultiMesh.new()
+	gmm.transform_format = MultiMesh.TRANSFORM_3D
+	gmm.mesh = blade
+	gmm.instance_count = gt.size()
+	for i in gt.size():
+		gmm.set_instance_transform(i, gt[i])
+	var gmi := MultiMeshInstance3D.new()
+	gmi.multimesh = gmm
+	gmi.material_override = gmat
+	gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(gmi)
+
+	# Flower spikes in pink, blue and white, one-metre cone scaled per instance.
+	var spike := CylinderMesh.new()
+	spike.top_radius = 0.02
+	spike.bottom_radius = 0.08
+	spike.height = 1.0
+	spike.radial_segments = 5
+	spike.rings = 1
+	var fmat := StandardMaterial3D.new()
+	fmat.vertex_color_use_as_albedo = true
+	fmat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	fmat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	var colors := [Color("ea3f8f"), Color("3d4ad6"), Color("f6f6ee")]
+	var ft: Array[Transform3D] = []
+	var fc: Array[Color] = []
+	for i in 650:
+		var p := Vector3(randf_range(-45, 45), 0, randf_range(-40, 45))
+		if _blocked(p):
+			continue
+		var h := randf_range(0.45, 0.95)
+		ft.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1, h, 1)), p + Vector3(0, h * 0.5, 0)))
+		fc.append(colors[randi() % colors.size()])
+	var fmm := MultiMesh.new()
+	fmm.transform_format = MultiMesh.TRANSFORM_3D
+	fmm.use_colors = true
+	fmm.mesh = spike
+	fmm.instance_count = ft.size()
+	for i in ft.size():
+		fmm.set_instance_transform(i, ft[i])
+		fmm.set_instance_color(i, fc[i])
+	var fmi := MultiMeshInstance3D.new()
+	fmi.multimesh = fmm
+	fmi.material_override = fmat
+	add_child(fmi)
+
+# --- Props -------------------------------------------------------------------
+
+func _add_tree(pos: Vector3) -> void:
+	var s := randf_range(0.8, 1.5)
+	var trunk := _add_cyl(pos + Vector3(0, 1.2 * s, 0), 0.35 * s, 2.4 * s, WOOD)
+	for j in 2:
+		var leaf := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		var r := (1.7 - j * 0.5) * s
+		sm.radius = r
+		sm.height = r * 1.8
+		leaf.mesh = sm
+		leaf.material_override = _toon(LEAF.lightened(randf() * 0.2))
+		leaf.position = Vector3(0, (1.8 + j * 1.2) * s, 0)
+		trunk.add_child(leaf)
+
+func _add_rock(pos: Vector3) -> void:
+	var s := randf_range(0.6, 1.4)
+	_add_box(pos + Vector3(0, s * 0.4, 0), Vector3(s * 1.4, s * 0.8, s), Vector3(0, randf() * 180, 0), STONE.darkened(0.1))
+
+# --- Sky, sea, clouds ----------------------------------------------------------
+
+func _add_environment() -> void:
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color("6ea5ea")
+	sky_mat.sky_horizon_color = HORIZON
+	sky_mat.ground_horizon_color = HORIZON
+	sky_mat.ground_bottom_color = Color("9cc0ea")
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("e3ecff")
+	env.ambient_light_energy = 0.85
+	env.fog_enabled = true
+	env.fog_light_color = HORIZON
+	env.fog_density = 0.003
+	env.glow_enabled = true
+	env.glow_intensity = 0.35
+	env.glow_bloom = 0.08
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.2
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50, -30, 0)
+	sun.light_color = Color("fff3d9")
+	sun.light_energy = 1.0
+	sun.shadow_enabled = true
+	sun.shadow_blur = 2.0
+	sun.directional_shadow_max_distance = 120.0
+	add_child(sun)
+
+func _add_sea() -> void:
+	var sea := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(4000, 4000)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = SEA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sea.mesh = pm
+	sea.material_override = mat
+	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sea.position.y = -4.0
+	add_child(sea)
+
+func _add_clouds() -> void:
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(1, 1, 1)
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for i in 16:
+		var c := Node3D.new()
+		c.position = Vector3(randf_range(-220, 220), randf_range(28, 55), randf_range(-170, 40))
+		for j in randi_range(3, 5):
+			var mi := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			mi.mesh = sm
+			mi.material_override = cmat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var r := randf_range(6.0, 11.0)
+			mi.scale = Vector3(r * 2.0, r * 1.1, r * 1.5)
+			mi.position = Vector3(j * 9.0 - 18.0 + randf_range(-3, 3), randf_range(-1.5, 2.0), randf_range(-3, 3))
+			c.add_child(mi)
+		add_child(c)
+		clouds.append(c)
+
+# --- Builders ----------------------------------------------------------------
+
+func _toon(color: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	mat.roughness = 1.0
+	return mat
+
+# cap = true: `color` is the dirt/cliff colour and a thin lime grass slab covers the top face.
+func _add_box(pos: Vector3, size: Vector3, rot_deg: Vector3, color: Color, cap := false) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.position = pos
+	body.rotation_degrees = rot_deg
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	col.shape = shape
+	body.add_child(col)
+	var mi := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mi.mesh = mesh
+	mi.material_override = _toon(color)
+	body.add_child(mi)
+	if cap:
+		var gm := MeshInstance3D.new()
+		var gmesh := BoxMesh.new()
+		gmesh.size = Vector3(size.x + 0.02, 0.2, size.z + 0.02)
+		gm.mesh = gmesh
+		gm.material_override = _toon(GRASS)
+		gm.position = Vector3(0, size.y * 0.5 - 0.09, 0)
+		body.add_child(gm)
+	add_child(body)
+	return body
+
+func _add_cyl(pos: Vector3, radius: float, height: float, color: Color) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.position = pos
+	var col := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = radius
+	shape.height = height
+	col.shape = shape
+	body.add_child(col)
+	var mi := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mi.mesh = mesh
+	mi.material_override = _toon(color)
+	body.add_child(mi)
+	add_child(body)
+	return body
+
+func _add_cone(base_pos: Vector3, radius: float, height: float, color: Color) -> void:
+	var body := StaticBody3D.new()
+	body.position = base_pos + Vector3(0, height * 0.5, 0)
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.0
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 7   # chunky low-poly look
+	mesh.rings = 1
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = _toon(color)
+	body.add_child(mi)
+	var col := CollisionShape3D.new()
+	col.shape = mesh.create_convex_shape()
+	body.add_child(col)
+	add_child(body)
