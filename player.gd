@@ -39,6 +39,17 @@ var jumps_used := 0
 var coyote_t := 0.0
 var buffer_t := 0.0
 var touch_jump := false
+var knockback := Vector3.ZERO   # set by hollows when they shove her
+var knock_t := 0.0
+
+# The two Rukia GLB outfits (school uniform at the start, reaper after the cat hands over the sword).
+const OUT_SCALE := 1.6
+const OUT_FEET := 0.04
+var outfit_holder: Node3D
+var outfits := {}
+var outfit := "school"
+var sword: Node3D = null
+var outfit_t := 0.0
 
 var model: Node3D       # faces the move direction (yaw)
 var roll_pivot: Node3D  # rotates for the landing roll, centred on the body
@@ -62,6 +73,7 @@ var fx_grab: CPUParticles3D
 var fx_climb: CPUParticles3D
 
 func _ready() -> void:
+	add_to_group("player")
 	_setup_input()
 
 	var cs := CollisionShape3D.new()
@@ -73,6 +85,7 @@ func _ready() -> void:
 	add_child(cs)
 
 	_build_model()
+	_build_outfits()
 	_build_shadow()
 	_build_fx()
 
@@ -95,6 +108,12 @@ func _ready() -> void:
 		touch.look_moved.connect(_on_touch_look)
 	if touch == null or not touch.enabled:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func bump(dir: Vector3, force := 8.0) -> void:
+	knockback = dir * force
+	knock_t = 0.32
+	velocity.y = maxf(velocity.y, 4.2)
+	jumps_used = mini(jumps_used, 1)
 
 func _on_touch_look(d: Vector2) -> void:
 	cam_yaw -= d.x * 0.005
@@ -190,6 +209,51 @@ func _build_model() -> void:
 	arm_r = _limb(Vector3(0.36, 1.1, 0), SKIN, 0.09, 0.42, false)
 	leg_l = _limb(Vector3(-0.14, 0.47, 0), SKIN, 0.1, 0.38, true)
 	leg_r = _limb(Vector3(0.14, 0.47, 0), SKIN, 0.1, 0.38, true)
+
+# --- Outfits and sword --------------------------------------------------------
+
+func _build_outfits() -> void:
+	outfit_holder = Node3D.new()
+	outfit_holder.rotation.y = PI   # the GLBs face +Z, this controller's forward is -Z
+	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8
+	roll_pivot.add_child(outfit_holder)
+	rig.visible = false   # the primitive chibi is only a fallback now
+	for entry in [["school", "res://rukia_school_uniform_fixed_v21.glb"], ["reaper", "res://rukia_reaper_kimono_fixed_v5.glb"]]:
+		var body: Node3D = (load(entry[1]) as PackedScene).instantiate()
+		body.scale = Vector3.ONE * OUT_SCALE
+		body.visible = entry[0] == outfit
+		outfit_holder.add_child(body)
+		outfits[entry[0]] = body
+
+func set_outfit(name: String) -> void:
+	if not outfits.has(name):
+		return
+	outfit = name
+	for k in outfits:
+		(outfits[k] as Node3D).visible = (k == name)
+
+func give_sword() -> void:
+	if sword != null:
+		return
+	var s: Node3D = preload("res://sword.gd").new()
+	s.position = Vector3(0.34, 0.06, 0.1)
+	s.rotation_degrees = Vector3(-18, 0, -22)
+	s.set("player", self)
+	s.set("enabled", true)
+	roll_pivot.add_child(s)
+	sword = s
+
+func _animate_outfit(delta: float, moving: bool, on_floor: bool) -> void:
+	if outfit_holder == null:
+		return
+	outfit_t += delta * (9.0 if moving else 2.0)
+	var lean := -0.14 if moving else 0.0
+	if not on_floor:
+		lean = -0.22
+	outfit_holder.rotation.x = lerpf(outfit_holder.rotation.x, lean, clampf(8.0 * delta, 0.0, 1.0))
+	outfit_holder.rotation.z = sin(outfit_t) * (0.045 if moving else 0.012)
+	var bob := absf(sin(outfit_t)) * (0.055 if moving else 0.015)
+	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8 + bob
 
 func _limb(at: Vector3, color: Color, r: float, h: float, shoe: bool) -> Node3D:
 	var p := Node3D.new()
@@ -417,6 +481,11 @@ func _physics_process(delta: float) -> void:
 	var hv := Vector2(velocity.x, velocity.z).move_toward(Vector2(dir.x, dir.z) * SPEED, accel * delta)
 	velocity.x = hv.x
 	velocity.z = hv.y
+	if knock_t > 0.0:   # a Hollow shoved her: keep that push for a moment
+		knock_t -= delta
+		velocity.x += knockback.x
+		velocity.z += knockback.z
+		knockback = knockback.move_toward(Vector3.ZERO, 26.0 * delta)
 	if not on_floor:
 		velocity.y = maxf(velocity.y - GRAVITY * delta, -30.0)
 		if moving and _try_ledge():
@@ -435,6 +504,7 @@ func _physics_process(delta: float) -> void:
 
 	fx_run.emitting = now_on_floor and Vector2(velocity.x, velocity.z).length() > 2.0
 	_animate(delta, moving, now_on_floor)
+	_animate_outfit(delta, moving, now_on_floor)
 
 # --- Ledge climbing -------------------------------------------------------
 # Probes the real geometry with rays instead of snapping to an object's bounding box,

@@ -15,6 +15,72 @@ const HORIZON := Color("dbe8f7")
 const ISLAND := 180.0
 var clouds: Array[Node3D] = []
 
+# Each floor is the same island, pushed darker and stranger, with a bigger Hollow wave.
+# Clearing a wave plays a cutscene, then the next floor starts (no stairs between floors).
+const FLOORS := [
+	{
+		"name": "Floor 1 — Sunny Shore",
+		"hollows": 4,
+		"sky": Color("6ea5ea"),
+		"sun": Color("fff3d9"),
+		"fog": 0.003,
+		"sat": 1.2,
+		"lines": [
+			"The last Hollow on this floor fades away.",
+			"She tucks the key into her pocket. It hums, just a little.",
+			"The cat meows once, then trots ahead.\n\nThe air turns purple.",
+		],
+	},
+	{
+		"name": "Floor 2 — Dusk Hollow",
+		"hollows": 6,
+		"sky": Color("8b74d6"),
+		"sun": Color("ffc490"),
+		"fog": 0.006,
+		"sat": 1.05,
+		"lines": [
+			"Floor two goes quiet.",
+			"The cat is sitting on the last chest, tail flicking.\n\nShe is not scared. She is waiting.",
+			"Somewhere below, something heavy shifts in its sleep.",
+		],
+	},
+	{
+		"name": "Floor 3 — Moonlit Ruins",
+		"hollows": 9,
+		"sky": Color("2b3a63"),
+		"sun": Color("a8c8ff"),
+		"fog": 0.009,
+		"sat": 0.85,
+		"lines": [
+			"The last of them crumbles into dust.",
+			"Beyond the far gate, a cage. Inside it, a familiar shape.",
+			"Something much bigger is waking up between her and that cage...",
+		],
+	},
+]
+
+var floor_index := 0
+var hollows_left := 0
+var player_node: Node3D = null
+var cat_node: Node3D = null
+var env: Environment = null
+var sun: DirectionalLight3D = null
+var sky_mat: ProceduralSkyMaterial = null
+var cutscene: CanvasLayer = null
+var hud: Label = null
+var skill_bar: CanvasLayer = null
+
+# The opening, before Floor 1: eating with the cat, the kidnapping, and the sword.
+# Line 4 hands over the sword, line 5 changes her outfit to the reaper.
+const INTRO_LINES := [
+	"A quiet afternoon on the island.\n\nJust her, a picnic blanket, and an orange cat.",
+	"Then the sky cracked open.",
+	"Hollows. The white masks. They took him — pulled him through a door that shouldn't exist.",
+	"One stayed behind.\n\nIt turned, and came for her.",
+	"The cat padded up and dropped something at her feet.\n\nA sword, white as snow.",
+	"The uniform went cold, then black.\n\nHer hand closed around the hilt. She was a reaper now.",
+]
+
 func _ready() -> void:
 	seed(7)
 	_add_environment()
@@ -37,6 +103,120 @@ func _ready() -> void:
 	player.position = Vector3(0, 1, 4)
 	player.touch = touch
 	add_child(player)
+
+	var cat := preload("res://cat_companion.gd").new()
+	cat.position = Vector3(1.6, 1, 5.2)
+	cat.player = player
+	add_child(cat)
+
+	player_node = player
+	cat_node = cat
+	_add_hud_and_cutscene()
+	_intro()
+
+# --- Floors -------------------------------------------------------------------
+
+func _add_hud_and_cutscene() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 5
+	add_child(layer)
+	hud = Label.new()
+	hud.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	hud.offset_top = 24
+	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.add_theme_font_size_override("font_size", 24)
+	hud.add_theme_color_override("font_color", Color("f9f4e6"))
+	hud.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
+	hud.add_theme_constant_override("shadow_offset_y", 2)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(hud)
+
+	cutscene = preload("res://cutscene.gd").new()
+	add_child(cutscene)
+
+	skill_bar = preload("res://skill_bar.gd").new()
+	add_child(skill_bar)
+
+func _intro() -> void:
+	player_node.set_physics_process(false)
+	cutscene.line_shown.connect(_on_intro_line)
+	cutscene.play(PackedStringArray(INTRO_LINES))
+	await cutscene.finished
+	cutscene.line_shown.disconnect(_on_intro_line)
+	player_node.set_physics_process(true)
+	_start_floor(0)
+
+func _on_intro_line(index: int) -> void:
+	if index == 4:
+		player_node.call("give_sword")
+		var s: Node = player_node.get("sword")
+		if s != null:
+			skill_bar.set("sword", s)
+			skill_bar.skill_pressed.connect(func(id: String) -> void: s.call("try_skill", id))
+	elif index == 5:
+		player_node.call("set_outfit", "reaper")
+		skill_bar.set("enabled", true)
+
+func _start_floor(i: int) -> void:
+	floor_index = i
+	var f: Dictionary = FLOORS[i]
+
+	sky_mat.sky_top_color = (f["sky"] as Color).lightened(0.18)
+	sky_mat.sky_horizon_color = (f["sky"] as Color).lightened(0.55)
+	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
+	sky_mat.ground_bottom_color = (f["sky"] as Color).lightened(0.3)
+	env.fog_light_color = sky_mat.sky_horizon_color
+	env.fog_density = f["fog"]
+	env.adjustment_saturation = f["sat"]
+	sun.light_color = f["sun"]
+
+	player_node.global_position = Vector3(0, 1.2, 4)
+	player_node.velocity = Vector3.ZERO
+	player_node.set_physics_process(true)
+	cat_node.global_position = Vector3(1.6, 1, 5.2)
+
+	for h in get_children():
+		if h.is_in_group("hollows"):
+			h.queue_free()
+	hollows_left = 0
+	_spawn_wave(int(f["hollows"]))
+	_update_hud()
+
+func _spawn_wave(count: int) -> void:
+	var kinds := ["grunt", "beast", "brute", "wisp"]
+	for i in count:
+		var a := TAU * float(i) / float(count) + 0.7
+		var r := 9.0 + float(i % 3) * 4.0
+		var h: CharacterBody3D = preload("res://hollows.gd").new()
+		h.set("kind", kinds[i % kinds.size()])
+		h.position = Vector3(cos(a) * r, 1.4, sin(a) * r - 2.0)
+		h.died.connect(_on_hollow_died)
+		add_child(h)
+		hollows_left += 1
+
+func _on_hollow_died() -> void:
+	hollows_left = maxi(hollows_left - 1, 0)
+	_update_hud()
+	if hollows_left == 0:
+		_floor_clear.call_deferred()
+
+func _update_hud() -> void:
+	var f: Dictionary = FLOORS[floor_index]
+	hud.text = "%s\nHollows left: %d" % [f["name"], hollows_left]
+	if hollows_left > 0:
+		hud.text += "\nroll, jump — and cut them down with the white sword"
+
+func _floor_clear() -> void:
+	if hollows_left > 0:
+		return
+	player_node.set_physics_process(false)
+	cutscene.play(PackedStringArray(FLOORS[floor_index]["lines"]))
+	await cutscene.finished
+	if floor_index + 1 >= FLOORS.size():
+		hud.text = "The cage is just through that gate...\n(the final boss is still being built)"
+		player_node.set_physics_process(true)
+		return
+	_start_floor(floor_index + 1)
 
 func _process(delta: float) -> void:
 	for c in clouds:
@@ -243,7 +423,7 @@ func _add_rock(pos: Vector3) -> void:
 # --- Sky, sea, clouds ----------------------------------------------------------
 
 func _add_environment() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat = ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color("6ea5ea")
 	sky_mat.sky_horizon_color = HORIZON
 	sky_mat.ground_horizon_color = HORIZON
@@ -251,7 +431,7 @@ func _add_environment() -> void:
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 
-	var env := Environment.new()
+	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -269,7 +449,7 @@ func _add_environment() -> void:
 	we.environment = env
 	add_child(we)
 
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -30, 0)
 	sun.light_color = Color("fff3d9")
 	sun.light_energy = 1.0
