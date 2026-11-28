@@ -25,8 +25,10 @@ const FLOORS := [
 		"sun": Color("fff3d9"),
 		"fog": 0.003,
 		"sat": 1.2,
+		"chest": Vector3(0, 0, -18),
+		"boss": "Mask-Breaker",
 		"lines": [
-			"The last Hollow on this floor fades away.",
+			"The guardian shatters into dust.",
 			"She tucks the key into her pocket. It hums, just a little.",
 			"The cat meows once, then trots ahead.\n\nThe air turns purple.",
 		],
@@ -38,8 +40,10 @@ const FLOORS := [
 		"sun": Color("ffc490"),
 		"fog": 0.006,
 		"sat": 1.05,
+		"chest": Vector3(-12, 0, 16),
+		"boss": "Hollow Hound",
 		"lines": [
-			"Floor two goes quiet.",
+			"The big one falls, and floor two goes quiet.",
 			"The cat is sitting on the last chest, tail flicking.\n\nShe is not scared. She is waiting.",
 			"Somewhere below, something heavy shifts in its sleep.",
 		],
@@ -51,8 +55,10 @@ const FLOORS := [
 		"sun": Color("a8c8ff"),
 		"fog": 0.009,
 		"sat": 0.85,
+		"chest": Vector3(16, 0, 20),
+		"boss": "The Gate Warden",
 		"lines": [
-			"The last of them crumbles into dust.",
+			"The Gate Warden comes apart, its mask cracking in two.",
 			"Beyond the far gate, a cage. Inside it, a familiar shape.",
 			"Something much bigger is waking up between her and that cage...",
 		],
@@ -69,6 +75,9 @@ var sky_mat: ProceduralSkyMaterial = null
 var cutscene: CanvasLayer = null
 var hud: Label = null
 var skill_bar: CanvasLayer = null
+var chest_node: Node3D = null
+var boss_node: Node3D = null
+var boss_alive := false
 
 # The opening, before Floor 1: eating with the cat, the kidnapping, and the sword.
 # Line 4 hands over the sword, line 5 changes her outfit to the reaper.
@@ -175,11 +184,10 @@ func _start_floor(i: int) -> void:
 	player_node.set_physics_process(true)
 	cat_node.global_position = Vector3(1.6, 1, 5.2)
 
-	for h in get_children():
-		if h.is_in_group("hollows"):
-			h.queue_free()
+	_clear_floor_nodes()
 	hollows_left = 0
 	_spawn_wave(int(f["hollows"]))
+	_spawn_chest(f["chest"] as Vector3)
 	_update_hud()
 
 func _spawn_wave(count: int) -> void:
@@ -196,15 +204,60 @@ func _spawn_wave(count: int) -> void:
 
 func _on_hollow_died() -> void:
 	hollows_left = maxi(hollows_left - 1, 0)
+	if hollows_left == 0 and chest_node != null and bool(chest_node.get("locked")):
+		chest_node.call("unlock")
 	_update_hud()
-	if hollows_left == 0:
-		_floor_clear.call_deferred()
+
+# --- Key chest and floor guardian ---------------------------------------------
+
+func _clear_floor_nodes() -> void:
+	for n in get_children():
+		if n.is_in_group("hollows") or n.is_in_group("bosses") or n == chest_node:
+			n.queue_free()
+	chest_node = null
+	boss_node = null
+	boss_alive = false
+
+func _spawn_chest(pos: Vector3) -> void:
+	var c: Node3D = preload("res://chest.gd").new()
+	c.position = pos
+	c.set("player", player_node)
+	c.connect("opened", _on_chest_opened)
+	add_child(c)
+	chest_node = c
+
+func _on_chest_opened() -> void:
+	_spawn_boss()
+
+func _spawn_boss() -> void:
+	if boss_alive:
+		return
+	var anchor := Vector3(0, 0, -18)
+	if chest_node != null:
+		anchor = chest_node.global_position
+	var b: CharacterBody3D = preload("res://boss.gd").new()
+	b.set("tier", floor_index)
+	b.set("boss_name", FLOORS[floor_index]["boss"])
+	b.position = anchor + Vector3(0, 1.4, 7.0)
+	b.connect("died", _on_boss_died)
+	add_child(b)
+	boss_node = b
+	boss_alive = true
+	_update_hud()
+
+func _on_boss_died() -> void:
+	boss_alive = false
+	_update_hud()
+	_floor_clear.call_deferred()
 
 func _update_hud() -> void:
 	var f: Dictionary = FLOORS[floor_index]
-	hud.text = "%s\nHollows left: %d" % [f["name"], hollows_left]
-	if hollows_left > 0:
-		hud.text += "\nroll, jump — and cut them down with the white sword"
+	if boss_alive:
+		hud.text = "%s\nThe guardian is awake!\nswitch skills (right side) and cut it down" % f["name"]
+	elif hollows_left > 0:
+		hud.text = "%s\nGuards left: %d\nfind the glowing key chest" % [f["name"], hollows_left]
+	else:
+		hud.text = "%s\nThe chest is unlocked — go open it!" % f["name"]
 
 func _floor_clear() -> void:
 	if hollows_left > 0:

@@ -481,10 +481,10 @@ func _physics_process(delta: float) -> void:
 	var hv := Vector2(velocity.x, velocity.z).move_toward(Vector2(dir.x, dir.z) * SPEED, accel * delta)
 	velocity.x = hv.x
 	velocity.z = hv.y
-	if knock_t > 0.0:   # a Hollow shoved her: keep that push for a moment
+	if knock_t > 0.0:   # a Hollow shoved her: override the walk for a moment, then let go
 		knock_t -= delta
-		velocity.x += knockback.x
-		velocity.z += knockback.z
+		velocity.x = knockback.x
+		velocity.z = knockback.z
 		knockback = knockback.move_toward(Vector3.ZERO, 26.0 * delta)
 	if not on_floor:
 		velocity.y = maxf(velocity.y - GRAVITY * delta, -30.0)

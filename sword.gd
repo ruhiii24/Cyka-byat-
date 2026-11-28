@@ -128,10 +128,12 @@ func try_skill(id: String) -> bool:
 	return true
 
 func _hollows() -> Array[Node]:
+	# floor guardians live in "bosses" but take sword damage the same way
 	var out: Array[Node] = []
-	for h in get_tree().get_nodes_in_group("hollows"):
-		if h.get("alive") == true:
-			out.append(h)
+	for group in ["hollows", "bosses"]:
+		for h in get_tree().get_nodes_in_group(group):
+			if h.get("alive") == true:
+				out.append(h)
 	return out
 
 func _facing() -> Vector3:
