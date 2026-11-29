@@ -17,13 +17,18 @@ const TELEPORT_DIST := 26.0     # never lose her: a bigger gap than this and she
 const MEOW_MIN := 7.0
 const MEOW_MAX := 17.0
 
-const FUR := Color("e08a45")
-const FUR_DARK := Color("c9752f")
-const CREAM := Color("fbe3c2")
-const NOSE := Color("e98a9c")
-const EYE := Color("2b2119")
-const BODY_Y := 0.62            # resting height of the fluffy body above the feet
+const FUR := Color("e0863f")        # ginger: warm enough to stay ginger under the dusk light
+const FUR_DARK := Color("b4661f")   # tabby bands and the backs of the ears
+const CREAM := Color("f7ead2")      # chest, muzzle, socks
+const NOSE := Color("d98d99")
+const PINK := Color("c98c86")       # inside of the ears
+const WHISKER := Color("ded2bd")
+const EYE := Color("2b1d13")
+const BODY_Y := 0.55            # resting height of the body above the feet
+const HEAD_Y := 0.64            # head height while trotting; she drops it when sitting
+const HEAD_Y_SIT := 0.56
 const MEOW_Y := 1.55
+const TROT_SWING := 0.45        # front-leg swing in radians; the legs are long now
 
 const MEOWS := ["meow", "meow ♪", "mrrp", "prrrt", "mew"]
 
@@ -85,13 +90,27 @@ func _part(parent: Node3D, mesh: Mesh, color: Color, pos: Vector3, scl := Vector
 	parent.add_child(mi)
 	return mi
 
-func _ball(r: float) -> SphereMesh:
+func _ball(r: float, seg := 6, rings := 3) -> SphereMesh:
 	var s := SphereMesh.new()
 	s.radius = r
 	s.height = r * 2.0
-	s.radial_segments = 8   # chunky faceted look: the whole game is low-poly
-	s.rings = 4
+	s.radial_segments = seg   # 6x3 is about as coarse as a sphere gets before it falls apart
+	s.rings = rings
 	return s
+
+func _box(size: Vector3) -> BoxMesh:
+	var b := BoxMesh.new()
+	b.size = size
+	return b
+
+func _prism(top: float, bottom: float, h: float, seg := 6) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = top
+	c.bottom_radius = bottom
+	c.height = h
+	c.radial_segments = seg
+	c.rings = 1
+	return c
 
 func _build_model() -> void:
 	model = Node3D.new()
@@ -101,55 +120,91 @@ func _build_model() -> void:
 	fluff.position.y = BODY_Y
 	model.add_child(fluff)
 
-	# Persian cats are mostly hair: a round body, a hair ruff, and a skirt of fluff around the legs.
-	_part(fluff, _ball(0.5), FUR, Vector3.ZERO, Vector3(1.0, 0.92, 1.25))
-	_part(fluff, _ball(0.42), FUR, Vector3(0, -0.12, 0.05), Vector3(1.05, 0.8, 1.0))
-	_part(fluff, _ball(0.3), CREAM, Vector3(0, -0.16, -0.3), Vector3(0.85, 0.7, 0.7))
+	# Upright tapered body: narrow at the shoulders, wide over the haunches, so the
+	# silhouette under the head reads as a cat sitting rather than a ball of fur.
+	_part(fluff, _prism(0.21, 0.31, 0.68), FUR, Vector3(0, 0.02, 0.04))
+	_part(fluff, _ball(0.27), FUR, Vector3(0, -0.16, 0.08), Vector3(1.05, 0.9, 1.16))
+	# Neck: without it the head floats over the shoulders and she reads as a bobblehead.
+	_part(fluff, _prism(0.15, 0.18, 0.26, 6), CREAM, Vector3(0, 0.40, -0.03))
+	# Cream front: a soft bib down the chest and a throat patch under the chin. Balls
+	# rather than boxes, so the fur edge is a chain of facets, not a plank.
+	_part(fluff, _ball(0.20, 6, 3), CREAM, Vector3(0, -0.02, -0.18), Vector3(1.0, 1.35, 0.55))
+	_part(fluff, _ball(0.11, 6, 3), CREAM, Vector3(0, 0.30, -0.15), Vector3(1.2, 1.0, 0.7))
+	# Tabby bands across the back: thin plates, so they catch the light as flat facets.
+	for i in 3:
+		var band := _part(fluff, _box(Vector3(0.36 - i * 0.04, 0.035, 0.12)), FUR_DARK,
+			Vector3(0, 0.17 - i * 0.13, 0.22 - i * 0.02))
+		band.rotation_degrees.x = -14.0 + i * 9.0
 
 	head = Node3D.new()
-	head.position = Vector3(0, 0.52, -0.52)
+	head.position = Vector3(0, HEAD_Y, -0.09)
 	fluff.add_child(head)
-	_part(head, _ball(0.36), FUR, Vector3.ZERO, Vector3(1.08, 1.0, 1.0))
-	_part(head, _ball(0.26), CREAM, Vector3(0, -0.1, -0.16), Vector3(1.0, 0.8, 0.7))  # flat muzzle
-	_part(head, _ball(0.05), NOSE, Vector3(0, -0.04, -0.3))
-	_part(head, _ball(0.085), EYE, Vector3(-0.15, 0.06, -0.28), Vector3(1.0, 1.15, 0.7))
-	_part(head, _ball(0.085), EYE, Vector3(0.15, 0.06, -0.28), Vector3(1.0, 1.15, 0.7))
-	_part(head, _ball(0.025), Color("ffffff"), Vector3(-0.17, 0.1, -0.33))
-	_part(head, _ball(0.025), Color("ffffff"), Vector3(0.13, 0.1, -0.33))
-
+	_part(head, _ball(0.295), FUR, Vector3.ZERO, Vector3(1.15, 0.97, 1.0))
+	_part(head, _ball(0.18), FUR, Vector3(0, -0.09, -0.10), Vector3(1.55, 0.85, 1.0))   # wide cheeks
+	_part(head, _ball(0.13, 6, 3), CREAM, Vector3(0, -0.13, -0.21), Vector3(1.1, 0.75, 0.85))  # muzzle
+	var nose := _part(head, _prism(0.0, 0.05, 0.05, 4), NOSE, Vector3(0, -0.085, -0.29))
+	nose.rotation_degrees.x = 90.0
+	# Two short dark strokes up the forehead, like the reference's tabby mask.
+	for i in 2:
+		var stripe := _part(head, _box(Vector3(0.05, 0.02, 0.16)), FUR_DARK,
+			Vector3(-0.085 + i * 0.17, 0.21, -0.10))
+		stripe.rotation_degrees.x = -18.0
 	for sx in [-1.0, 1.0]:
-		var ear := CylinderMesh.new()
-		ear.top_radius = 0.0
-		ear.bottom_radius = 0.13
-		ear.height = 0.2
-		ear.radial_segments = 6
-		ear.rings = 1
-		var e := _part(head, ear, FUR_DARK, Vector3(0.21 * sx, 0.34, 0.02))
-		e.rotation_degrees = Vector3(0, 0, -18.0 * sx)
+		# Set proud of the skull, or the sphere swallows them and she looks asleep.
+		_part(head, _ball(0.075), EYE, Vector3(0.125 * sx, 0.03, -0.275), Vector3(1.0, 1.15, 0.6))
+		_part(head, _ball(0.026), Color("ffffff"), Vector3(0.14 * sx, 0.075, -0.305))
+		# Ears: big four-sided cones, tipped outward, with the pink lining just inside.
+		var ear := _part(head, _prism(0.0, 0.15, 0.28, 4), FUR, Vector3(0.175 * sx, 0.28, 0.01))
+		ear.rotation_degrees = Vector3(-6, 0, -15.0 * sx)
+		var inner := _part(head, _prism(0.0, 0.09, 0.21, 4), PINK, Vector3(0.173 * sx, 0.275, -0.02))
+		inner.rotation_degrees = Vector3(-6, 0, -15.0 * sx)
+		# Whiskers: three stiff little sticks a side, the way 1998 drew them.
+		for k in 3:
+			var w := _part(head, _box(Vector3(0.30, 0.011, 0.011)), WHISKER,
+				Vector3(0.17 * sx, -0.15 + k * 0.032, -0.24))
+			w.rotation_degrees = Vector3(0, -14.0 * sx, (9.0 - k * 9.0) * sx)
 
-	# Stubby legs, hidden in fluff except when she trots.
-	for i in 4:
-		var lx := 0.2 if i % 2 == 0 else -0.2
-		var lz := -0.3 if i < 2 else 0.34
+	# Front legs, straight down under the chest; these are the ones that swing.
+	for sx in [-1.0, 1.0]:
 		var leg := Node3D.new()
-		leg.position = Vector3(lx, BODY_Y - 0.22, lz)
-		model.add_child(leg)
-		_part(leg, _ball(0.11), CREAM, Vector3(0, 0, 0), Vector3(1.0, 1.6, 1.0))
+		leg.position = Vector3(0.125 * sx, 0.0, -0.21)
+		fluff.add_child(leg)
+		_part(leg, _box(Vector3(0.11, 0.55, 0.11)), FUR, Vector3(0, -0.255, 0))
+		_part(leg, _box(Vector3(0.13, 0.10, 0.19)), CREAM, Vector3(0, -0.52, -0.02))
 		legs.append(leg)
+	# Back paws, tucked under the haunches and never animated.
+	for sx in [-1.0, 1.0]:
+		_part(fluff, _box(Vector3(0.14, 0.10, 0.22)), CREAM, Vector3(0.21 * sx, -0.49, -0.04))
 
-	# Tail: a chain of shrinking fluff balls, each one a joint for the sway.
+	# Tail: tapered prisms on a chain of joints, sloping down to rest on the ground.
 	var tail_root := Node3D.new()
-	tail_root.position = Vector3(0, BODY_Y + 0.1, 0.55)
+	tail_root.position = Vector3(0, 0.34, 0.24)
+	tail_root.rotation_degrees = Vector3(50, 0, 0)
+
+	# The sun rakes low across the island, so her face and cream bib would sit in blue
+	# shadow and read as grey. A small warm light travels with her (1998 games did the
+	# same for their heroes) and keeps the ginger orange.
+	var fill := OmniLight3D.new()
+	fill.light_color = Color(1.0, 0.88, 0.7)
+	fill.light_energy = 0.8
+	fill.omni_range = 2.6
+	fill.omni_attenuation = 1.4
+	fill.shadow_enabled = false
+	fill.position = Vector3(0, 1.1, -0.9)
+	model.add_child(fill)
 	model.add_child(tail_root)
-	var parent := tail_root
-	for i in 4:
+	var parent: Node3D = tail_root
+	var steps := [Vector3.ZERO, Vector3(0, 0, 0.12), Vector3(0, 0, 0.11),
+		Vector3(0.03, 0, 0.10), Vector3(0.06, 0, 0.08)]
+	for i in steps.size():
 		var joint := Node3D.new()
-		joint.position = Vector3(0, 0.16, 0.13) if i > 0 else Vector3.ZERO
+		joint.position = steps[i]
 		parent.add_child(joint)
-		_part(joint, _ball(0.12 - i * 0.02), FUR, Vector3.ZERO, Vector3(1.0, 1.0, 1.5))
+		var r := 0.115 - i * 0.012
+		var seg := _part(joint, _prism(r * 0.82, r, 0.16, 5), FUR, Vector3.ZERO)
+		seg.rotation_degrees.x = 90.0
 		tail.append(joint)
 		parent = joint
-	tail_root.rotation_degrees = Vector3(-30, 0, 0)
 
 # --- Movement -----------------------------------------------------------------
 
@@ -210,16 +265,16 @@ func _process(delta: float) -> void:
 	fluff.scale = Vector3(1.0, 1.0 + sin(walk_t * 2.0) * 0.03 * trot, 1.0)
 
 	for i in legs.size():
-		legs[i].rotation.x = sin(walk_t + i * PI * 0.5) * 0.7 * trot
+		legs[i].rotation.x = sin(walk_t + i * PI) * TROT_SWING * trot
 
 	for i in tail.size():
-		tail[i].rotation.z = sin(walk_t * 0.8 + i * 0.6) * 0.14
+		tail[i].rotation.y = sin(walk_t * 0.8 + i * 0.6) * 0.12
 		tail[i].rotation.x = 0.0
 
 	head.rotation.z = sin(walk_t * 0.4) * 0.06
 	# Sitting down when she has caught up and you are standing still.
 	var sitting := speed < 0.3 and (player == null or Vector2(player.velocity.x, player.velocity.z).length() < 0.4)
-	head.position.y = lerpf(head.position.y, 0.42 if sitting else 0.52, 3.0 * delta)
+	head.position.y = lerpf(head.position.y, HEAD_Y_SIT if sitting else HEAD_Y, 3.0 * delta)
 
 	meow_t -= delta
 	if meow_t <= 0.0:
