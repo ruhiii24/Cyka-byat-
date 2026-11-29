@@ -78,6 +78,58 @@ void light() {
 }
 """
 
+const _TEXTURED := """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, specular_disabled;
+
+// For models that already carry a painted texture (the imported cat). Same snap, flat facets
+// and light bands as _SOLID, but the albedo comes from the mesh's own UVs instead of world
+// grain, so painted fur, eyes and whiskers stay where the artist put them.
+
+uniform sampler2D tex : source_color, filter_nearest, repeat_disable;
+uniform vec4 tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform float snap_grid = 150.0;
+uniform float light_bands = 4.0;
+uniform float warmth = 0.26;
+
+varying vec2 uv_affine;
+varying float w_affine;
+
+void vertex() {
+	vec4 clip = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	if (clip.w > 0.0001) {
+		vec2 ndc = clip.xy / clip.w;
+		clip.xy = (floor(ndc * snap_grid + 0.5) / snap_grid) * clip.w;
+	}
+	POSITION = clip;
+	uv_affine = UV * clip.w;
+	w_affine = clip.w;
+}
+
+void fragment() {
+	vec3 flat_n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	if (dot(flat_n, NORMAL) < 0.0) {
+		flat_n = -flat_n;
+	}
+	NORMAL = flat_n;
+
+	vec2 uv = uv_affine / max(abs(w_affine), 0.0001);
+	vec3 c = texture(tex, uv).rgb * tint.rgb;
+	ALBEDO = c;
+	// The island's shadow side is blue and very flat, which turned painted ginger grey.
+	// A little of the albedo shines back out unlit, so she keeps her own colour in shade -
+	// the same trick a 1998 game used to keep its hero readable.
+	EMISSION = c * warmth;
+	ROUGHNESS = 1.0;
+}
+
+void light() {
+	float ndl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	ndl = floor(ndl * light_bands + 0.5) / light_bands;
+	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;
+}
+"""
+
 const _GLOW := """
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, unshaded;
@@ -102,9 +154,11 @@ void fragment() {
 """
 
 static var _solid_shader: Shader = null
+static var _textured_shader: Shader = null
 static var _glow_shader: Shader = null
 static var _grain_tex: ImageTexture = null
 static var _solid_cache: Dictionary = {}
+static var _textured_cache: Dictionary = {}
 static var _glow_cache: Dictionary = {}
 
 static func _shader(glow: bool) -> Shader:
@@ -152,6 +206,23 @@ static func mat(c: Color) -> ShaderMaterial:
 	m.set_shader_parameter("tex_scale", TEX_SCALE)
 	m.set_shader_parameter("tex_amount", TEX_AMOUNT)
 	_solid_cache[key] = m
+	return m
+
+static func mat_textured(tex: Texture2D, tint := Color.WHITE) -> ShaderMaterial:
+	# Keyed by texture, because a model's painted atlas is what makes its look unique.
+	var key := "%d@%s" % [tex.get_instance_id(), tint.to_html()]
+	if _textured_cache.has(key):
+		return _textured_cache[key] as ShaderMaterial
+	if _textured_shader == null:
+		_textured_shader = Shader.new()
+		_textured_shader.code = _TEXTURED
+	var m := ShaderMaterial.new()
+	m.shader = _textured_shader
+	m.set_shader_parameter("tex", tex)
+	m.set_shader_parameter("tint", tint)
+	m.set_shader_parameter("snap_grid", SNAP_GRID)
+	m.set_shader_parameter("light_bands", LIGHT_BANDS)
+	_textured_cache[key] = m
 	return m
 
 static func glow(c: Color, energy := 1.6) -> ShaderMaterial:

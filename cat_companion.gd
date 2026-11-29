@@ -1,8 +1,12 @@
 extends CharacterBody3D
-# Orange Persian cat: the guide who trots after the player, hops up the ledges the player jumps
+# Orange tabby cat: the guide who trots after the player, hops up the ledges the player jumps
 # onto, sits down when you stop, and meows now and then. Never fights and never blocks you - she is
 # company, so the only job here is "stay close and be cute".
-# Built from primitives like the player, so the project stays code-only.
+#
+# Her body is the user's own low-poly cat (cat_front_4x_5mb.glb): a single sculpted sitting mesh
+# with a painted fur texture and no skeleton. That means the motion has to live in the whole body -
+# a bob, a lean into turns, a stretch on the hop - instead of swinging limbs, and the sitting pose
+# she is sculpted in is the one she holds whenever she has caught up and you stop.
 
 const SPEED := 6.2
 const FOLLOW_DIST := 1.9        # close enough to feel like company, far enough not to trip you
@@ -17,32 +21,34 @@ const TELEPORT_DIST := 26.0     # never lose her: a bigger gap than this and she
 const MEOW_MIN := 7.0
 const MEOW_MAX := 17.0
 
-const FUR := Color("e0863f")        # ginger: warm enough to stay ginger under the dusk light
-const FUR_DARK := Color("b4661f")   # tabby bands and the backs of the ears
-const CREAM := Color("f7ead2")      # chest, muzzle, socks
-const NOSE := Color("d98d99")
-const PINK := Color("c98c86")       # inside of the ears
-const WHISKER := Color("ded2bd")
-const EYE := Color("2b1d13")
-const BODY_Y := 0.55            # resting height of the body above the feet
-const HEAD_Y := 0.64            # head height while trotting; she drops it when sitting
-const HEAD_Y_SIT := 0.56
-const MEOW_Y := 1.55
-const TROT_SWING := 0.45        # front-leg swing in radians; the legs are long now
+const CAT_SCENE := preload("res://cat_front_4x_5mb.glb")
+const CAT_SCALE := 1.0          # the mesh is 0.95 m tall sitting at 1x, which puts her head at
+                                # Rukia's chest: bigger than the old hand-built cat, but she must
+                                # not tower over the player or she stops being a companion
+const CAT_FEET := 0.474805      # the GLB's origin is mid-body, so this lifts her feet onto y = 0
+const CAT_FACE := PI            # sculpted looking +Z, and the game's forward is -Z
+
+const BOB := 0.06               # trot bounce, metres
+const SQUASH := 0.04            # how much she stretches on each bound
+const LEAN := 0.22              # radians she banks into a turn
+const BREATH := 0.012           # idle breathing, so a sitting cat still looks alive
+const MEOW_Y := 1.25
 
 const MEOWS := ["meow", "meow ♪", "mrrp", "prrrt", "mew"]
+
+const PS1 := preload("res://ps1.gd")
 
 var player: Node3D = null       # set by main.gd before the node enters the tree
 var model: Node3D
 var fluff: Node3D
-var head: Node3D
-var tail: Array[Node3D] = []
-var legs: Array[Node3D] = []
+var cat_mesh: MeshInstance3D
 var meow: Label3D
 var meow_t := 0.0
 var meow_tween: Tween = null
 var hop_t := 0.0
-var walk_t := 0.0
+var walk_t := 0.0               # trot cycle
+var breath_t := 0.0             # idle cycle, kept apart so stopping does not freeze her
+var lean := 0.0
 var face_yaw := 0.0
 
 func _ready() -> void:
@@ -76,114 +82,28 @@ func _ready() -> void:
 
 # --- Model --------------------------------------------------------------------
 
-const PS1 := preload("res://ps1.gd")
-
-func _mat(c: Color) -> ShaderMaterial:
-	return PS1.mat(c)
-
-func _part(parent: Node3D, mesh: Mesh, color: Color, pos: Vector3, scl := Vector3.ONE) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = _mat(color)
-	mi.position = pos
-	mi.scale = scl
-	parent.add_child(mi)
-	return mi
-
-func _ball(r: float, seg := 6, rings := 3) -> SphereMesh:
-	var s := SphereMesh.new()
-	s.radius = r
-	s.height = r * 2.0
-	s.radial_segments = seg   # 6x3 is about as coarse as a sphere gets before it falls apart
-	s.rings = rings
-	return s
-
-func _box(size: Vector3) -> BoxMesh:
-	var b := BoxMesh.new()
-	b.size = size
-	return b
-
-func _prism(top: float, bottom: float, h: float, seg := 6) -> CylinderMesh:
-	var c := CylinderMesh.new()
-	c.top_radius = top
-	c.bottom_radius = bottom
-	c.height = h
-	c.radial_segments = seg
-	c.rings = 1
-	return c
-
 func _build_model() -> void:
 	model = Node3D.new()
 	add_child(model)
 
+	# Bob, lean and breathe on this node, never on the physics body: the collider has to stay
+	# upright or she will catch on ledges she should slide over.
 	fluff = Node3D.new()
-	fluff.position.y = BODY_Y
 	model.add_child(fluff)
 
-	# Upright tapered body: narrow at the shoulders, wide over the haunches, so the
-	# silhouette under the head reads as a cat sitting rather than a ball of fur.
-	_part(fluff, _prism(0.21, 0.31, 0.68), FUR, Vector3(0, 0.02, 0.04))
-	_part(fluff, _ball(0.27), FUR, Vector3(0, -0.16, 0.08), Vector3(1.05, 0.9, 1.16))
-	# Neck: without it the head floats over the shoulders and she reads as a bobblehead.
-	_part(fluff, _prism(0.15, 0.18, 0.26, 6), CREAM, Vector3(0, 0.40, -0.03))
-	# Cream front: a soft bib down the chest and a throat patch under the chin. Balls
-	# rather than boxes, so the fur edge is a chain of facets, not a plank.
-	_part(fluff, _ball(0.20, 6, 3), CREAM, Vector3(0, -0.02, -0.18), Vector3(1.0, 1.35, 0.55))
-	_part(fluff, _ball(0.11, 6, 3), CREAM, Vector3(0, 0.30, -0.15), Vector3(1.2, 1.0, 0.7))
-	# Tabby bands across the back: thin plates, so they catch the light as flat facets.
-	for i in 3:
-		var band := _part(fluff, _box(Vector3(0.36 - i * 0.04, 0.035, 0.12)), FUR_DARK,
-			Vector3(0, 0.17 - i * 0.13, 0.22 - i * 0.02))
-		band.rotation_degrees.x = -14.0 + i * 9.0
+	var cat := CAT_SCENE.instantiate() as Node3D
+	cat.rotation.y = CAT_FACE
+	cat.scale = Vector3.ONE * CAT_SCALE
+	cat.position.y = CAT_FEET * CAT_SCALE
+	fluff.add_child(cat)
 
-	head = Node3D.new()
-	head.position = Vector3(0, HEAD_Y, -0.09)
-	fluff.add_child(head)
-	_part(head, _ball(0.295), FUR, Vector3.ZERO, Vector3(1.15, 0.97, 1.0))
-	_part(head, _ball(0.18), FUR, Vector3(0, -0.09, -0.10), Vector3(1.55, 0.85, 1.0))   # wide cheeks
-	_part(head, _ball(0.13, 6, 3), CREAM, Vector3(0, -0.13, -0.21), Vector3(1.1, 0.75, 0.85))  # muzzle
-	var nose := _part(head, _prism(0.0, 0.05, 0.05, 4), NOSE, Vector3(0, -0.085, -0.29))
-	nose.rotation_degrees.x = 90.0
-	# Two short dark strokes up the forehead, like the reference's tabby mask.
-	for i in 2:
-		var stripe := _part(head, _box(Vector3(0.05, 0.02, 0.16)), FUR_DARK,
-			Vector3(-0.085 + i * 0.17, 0.21, -0.10))
-		stripe.rotation_degrees.x = -18.0
-	for sx in [-1.0, 1.0]:
-		# Set proud of the skull, or the sphere swallows them and she looks asleep.
-		_part(head, _ball(0.075), EYE, Vector3(0.125 * sx, 0.03, -0.275), Vector3(1.0, 1.15, 0.6))
-		_part(head, _ball(0.026), Color("ffffff"), Vector3(0.14 * sx, 0.075, -0.305))
-		# Ears: big four-sided cones, tipped outward, with the pink lining just inside.
-		var ear := _part(head, _prism(0.0, 0.15, 0.28, 4), FUR, Vector3(0.175 * sx, 0.28, 0.01))
-		ear.rotation_degrees = Vector3(-6, 0, -15.0 * sx)
-		var inner := _part(head, _prism(0.0, 0.09, 0.21, 4), PINK, Vector3(0.173 * sx, 0.275, -0.02))
-		inner.rotation_degrees = Vector3(-6, 0, -15.0 * sx)
-		# Whiskers: three stiff little sticks a side, the way 1998 drew them.
-		for k in 3:
-			var w := _part(head, _box(Vector3(0.30, 0.011, 0.011)), WHISKER,
-				Vector3(0.17 * sx, -0.15 + k * 0.032, -0.24))
-			w.rotation_degrees = Vector3(0, -14.0 * sx, (9.0 - k * 9.0) * sx)
+	cat_mesh = _first_mesh(cat)
+	if cat_mesh != null:
+		_apply_painted_material(cat_mesh)
 
-	# Front legs, straight down under the chest; these are the ones that swing.
-	for sx in [-1.0, 1.0]:
-		var leg := Node3D.new()
-		leg.position = Vector3(0.125 * sx, 0.0, -0.21)
-		fluff.add_child(leg)
-		_part(leg, _box(Vector3(0.11, 0.55, 0.11)), FUR, Vector3(0, -0.255, 0))
-		_part(leg, _box(Vector3(0.13, 0.10, 0.19)), CREAM, Vector3(0, -0.52, -0.02))
-		legs.append(leg)
-	# Back paws, tucked under the haunches and never animated.
-	for sx in [-1.0, 1.0]:
-		_part(fluff, _box(Vector3(0.14, 0.10, 0.22)), CREAM, Vector3(0.21 * sx, -0.49, -0.04))
-
-	# Tail: tapered prisms on a chain of joints, sloping down to rest on the ground.
-	var tail_root := Node3D.new()
-	tail_root.position = Vector3(0, 0.34, 0.24)
-	tail_root.rotation_degrees = Vector3(50, 0, 0)
-
-	# The sun rakes low across the island, so her face and cream bib would sit in blue
-	# shadow and read as grey. A small warm light travels with her (1998 games did the
-	# same for their heroes) and keeps the ginger orange.
+	# The sun rakes low across the island, so her painted fur and cream bib would sit in blue
+	# shadow and read as grey. A small warm light travels with her (1998 games did the same for
+	# their heroes) and keeps the ginger orange from every angle.
 	var fill := OmniLight3D.new()
 	fill.light_color = Color(1.0, 0.88, 0.7)
 	fill.light_energy = 0.8
@@ -192,19 +112,27 @@ func _build_model() -> void:
 	fill.shadow_enabled = false
 	fill.position = Vector3(0, 1.1, -0.9)
 	model.add_child(fill)
-	model.add_child(tail_root)
-	var parent: Node3D = tail_root
-	var steps := [Vector3.ZERO, Vector3(0, 0, 0.12), Vector3(0, 0, 0.11),
-		Vector3(0.03, 0, 0.10), Vector3(0.06, 0, 0.08)]
-	for i in steps.size():
-		var joint := Node3D.new()
-		joint.position = steps[i]
-		parent.add_child(joint)
-		var r := 0.115 - i * 0.012
-		var seg := _part(joint, _prism(r * 0.82, r, 0.16, 5), FUR, Vector3.ZERO)
-		seg.rotation_degrees.x = 90.0
-		tail.append(joint)
-		parent = joint
+
+func _first_mesh(n: Node) -> MeshInstance3D:
+	if n is MeshInstance3D:
+		return n
+	for c in n.get_children():
+		var found := _first_mesh(c)
+		if found != null:
+			return found
+	return null
+
+func _apply_painted_material(mi: MeshInstance3D) -> void:
+	# Her fur is a painted atlas, so it goes through the textured PS1 material: nearest sampling
+	# (crunchy, not blurred), flat facets and light bands like the rest of the cast, plus a small
+	# unlit lift of her own colour so the island's blue shadow cannot tint her grey.
+	if mi.mesh == null:
+		return
+	for i in mi.mesh.get_surface_count():
+		var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
+		if src == null or src.albedo_texture == null:
+			continue
+		mi.set_surface_override_material(i, PS1.mat_textured(src.albedo_texture))
 
 # --- Movement -----------------------------------------------------------------
 
@@ -257,24 +185,24 @@ func _process(delta: float) -> void:
 
 	var speed := Vector2(velocity.x, velocity.z).length()
 	var trot := clampf(speed / SPEED, 0.0, 1.0)
-	walk_t += delta * (3.0 + speed * 1.7)
+	walk_t += delta * (5.0 + speed * 1.7)
+	breath_t += delta
 
 	model.rotation.y = lerp_angle(model.rotation.y, face_yaw, clampf(TURN * delta, 0.0, 1.0))
-	# Padding along, plus a little squash on each step.
-	fluff.position.y = BODY_Y + absf(sin(walk_t)) * 0.05 * trot
-	fluff.scale = Vector3(1.0, 1.0 + sin(walk_t * 2.0) * 0.03 * trot, 1.0)
+	# She is a heavy animal in a stiff pose, so she banks into a turn instead of pivoting flat.
+	var want_lean := clampf(wrapf(face_yaw - model.rotation.y, -PI, PI) * 1.4, -LEAN, LEAN) * trot
+	lean = lerpf(lean, want_lean, clampf(8.0 * delta, 0.0, 1.0))
+	fluff.rotation.z = lean
 
-	for i in legs.size():
-		legs[i].rotation.x = sin(walk_t + i * PI) * TROT_SWING * trot
-
-	for i in tail.size():
-		tail[i].rotation.y = sin(walk_t * 0.8 + i * 0.6) * 0.12
-		tail[i].rotation.x = 0.0
-
-	head.rotation.z = sin(walk_t * 0.4) * 0.06
-	# Sitting down when she has caught up and you are standing still.
-	var sitting := speed < 0.3 and (player == null or Vector2(player.velocity.x, player.velocity.z).length() < 0.4)
-	head.position.y = lerpf(head.position.y, HEAD_Y_SIT if sitting else HEAD_Y, 3.0 * delta)
+	# Trotting is a two-beat bound through the whole body: up, stretch, down. Idle is a slow
+	# breath on top of it so the sculpted sitting pose does not look like a statue.
+	var bounce := absf(sin(walk_t)) * BOB * trot
+	var stretch := sin(walk_t * 2.0) * SQUASH * trot
+	var breathing := sin(breath_t * 1.8) * BREATH * (1.0 - trot)
+	fluff.position.y = bounce
+	fluff.scale = Vector3(1.0 - stretch * 0.5, 1.0 + stretch + breathing, 1.0 - stretch * 0.5)
+	# Nose up while she rises off a hop, down while she drops, so the jump reads as effort.
+	fluff.rotation.x = clampf(velocity.y, -4.0, 6.0) * 0.02
 
 	meow_t -= delta
 	if meow_t <= 0.0:
