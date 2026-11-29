@@ -31,8 +31,8 @@ var player: Node3D = null
 var model: Node3D
 var arm_l: Node3D
 var arm_r: Node3D
-var eye_mat_l: StandardMaterial3D
-var eye_mat_r: StandardMaterial3D
+var eye_mat_l: ShaderMaterial
+var eye_mat_r: ShaderMaterial
 
 var t := 0.0
 var slow_t := 0.0
@@ -131,13 +131,13 @@ func _shove(dir: Vector3, force: float) -> void:
 func _start_windup() -> void:
 	windup = 0.7
 	attack_cd = 3.2
-	eye_mat_l.emission_energy_multiplier = 3.4
-	eye_mat_r.emission_energy_multiplier = 3.4
+	PS1.set_energy(eye_mat_l, 3.4)
+	PS1.set_energy(eye_mat_r, 3.4)
 	_ring(1.2, SLAM_RADIUS, Color(0.95, 0.45, 0.45, 0.55), 0.7)
 
 func _slam() -> void:
-	eye_mat_l.emission_energy_multiplier = 1.8
-	eye_mat_r.emission_energy_multiplier = 1.8
+	PS1.set_energy(eye_mat_l, 1.8)
+	PS1.set_energy(eye_mat_r, 1.8)
 	_ring(0.6, SLAM_RADIUS * 1.5, Color(0.85, 0.9, 1.0, 0.7), 0.45)
 	_ring(0.4, SLAM_RADIUS, Color(0.95, 0.5, 0.5, 0.6), 0.35)
 	if player == null or not is_instance_valid(player):
@@ -285,20 +285,13 @@ func _update_bar() -> void:
 
 # --- Model --------------------------------------------------------------------
 
-func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	m.roughness = 1.0
-	return m
+const PS1 := preload("res://ps1.gd")
 
-func _glow(c: Color) -> StandardMaterial3D:
-	var m := _mat(c)
-	m.emission_enabled = true
-	m.emission = c
-	m.emission_energy_multiplier = 1.8
-	return m
+func _mat(c: Color) -> ShaderMaterial:
+	return PS1.mat(c)
+
+func _glow(c: Color) -> ShaderMaterial:
+	return PS1.glow(c, 1.8)
 
 func _ball(parent: Node3D, color: Color, pos: Vector3, scl := Vector3.ONE) -> MeshInstance3D:
 	var sm := SphereMesh.new()

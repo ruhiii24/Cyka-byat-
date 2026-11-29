@@ -35,13 +35,10 @@ func _ready() -> void:
 
 # --- Look ---------------------------------------------------------------------
 
-func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	m.roughness = 1.0
-	return m
+const PS1 := preload("res://ps1.gd")
+
+func _mat(c: Color) -> ShaderMaterial:
+	return PS1.mat(c)
 
 func _part(parent: Node3D, size: Vector3, color: Color, pos: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
 	var bm := BoxMesh.new()
@@ -156,12 +153,8 @@ func _build() -> void:
 	label.position = Vector3(0, 1.6, 0)
 	add_child(label)
 
-func _glow_mat(c: Color) -> StandardMaterial3D:
-	var m := _mat(c)
-	m.emission_enabled = true
-	m.emission = c
-	m.emission_energy_multiplier = 1.4
-	return m
+func _glow_mat(c: Color) -> ShaderMaterial:
+	return PS1.glow(c, 1.4)
 
 # --- Opening ------------------------------------------------------------------
 

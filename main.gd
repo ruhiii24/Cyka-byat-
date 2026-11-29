@@ -3,14 +3,18 @@ extends Node3D
 # cliffs over a blue sea, soft pastel sky with drifting clouds, swaying grass, flower spikes.
 # Everything is built in code. Player spawns at (0,1,4) facing -Z.
 
-const GRASS := Color("a8e34b")
-const DIRT := Color("b27a4e")
-const STONE := Color("9aa3c0")
-const WOOD := Color("b07a52")
-const LEAF := Color("5fae3d")
-const BUSH := Color("6bb046")
-const SEA := Color("3f9be0")
-const HORIZON := Color("dbe8f7")
+# Late-90s palette. Every colour is already pushed towards dust and moss before
+# the shader touches it: a 15-bit framebuffer plus banded light only makes bright
+# hues brighter, so neon inputs (the old a8e34b lime) clip into white and stop
+# reading as a place. These are the colours a 1998 disc shipped with.
+const GRASS := Color("56663c")   # moss and dry earth, not a green highlighter
+const DIRT := Color("7a5a40")
+const STONE := Color("6f7488")
+const WOOD := Color("6b4c33")
+const LEAF := Color("3d5a2b")
+const BUSH := Color("445f2f")
+const SEA := Color("2f576d")
+const HORIZON := Color("93a3ad")
 
 const ISLAND := 180.0
 var clouds: Array[Node3D] = []
@@ -21,10 +25,10 @@ const FLOORS := [
 	{
 		"name": "Floor 1 — Sunny Shore",
 		"hollows": 4,
-		"sky": Color("6ea5ea"),
-		"sun": Color("fff3d9"),
-		"fog": 0.003,
-		"sat": 1.2,
+		"sky": Color("42607f"),
+		"sun": Color("e6d2ae"),
+		"fog": 0.007,
+		"sat": 0.85,
 		"chest": Vector3(0, 0, -18),
 		"boss": "Mask-Breaker",
 		"lines": [
@@ -36,10 +40,10 @@ const FLOORS := [
 	{
 		"name": "Floor 2 — Dusk Hollow",
 		"hollows": 6,
-		"sky": Color("8b74d6"),
-		"sun": Color("ffc490"),
-		"fog": 0.006,
-		"sat": 1.05,
+		"sky": Color("5c4a85"),
+		"sun": Color("cf9560"),
+		"fog": 0.010,
+		"sat": 0.8,
 		"chest": Vector3(-12, 0, 16),
 		"boss": "Hollow Hound",
 		"lines": [
@@ -51,10 +55,10 @@ const FLOORS := [
 	{
 		"name": "Floor 3 — Moonlit Ruins",
 		"hollows": 9,
-		"sky": Color("2b3a63"),
-		"sun": Color("a8c8ff"),
-		"fog": 0.009,
-		"sat": 0.85,
+		"sky": Color("1c2742"),
+		"sun": Color("8599b5"),
+		"fog": 0.013,
+		"sat": 0.68,
 		"chest": Vector3(16, 0, 20),
 		"boss": "The Gate Warden",
 		"lines": [
@@ -133,7 +137,7 @@ func _add_hud_and_cutscene() -> void:
 	hud.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	hud.offset_top = 24
 	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hud.add_theme_font_size_override("font_size", 24)
+	hud.add_theme_font_size_override("font_size", 16)
 	hud.add_theme_color_override("font_color", Color("f9f4e6"))
 	hud.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
 	hud.add_theme_constant_override("shadow_offset_y", 2)
@@ -170,11 +174,16 @@ func _start_floor(i: int) -> void:
 	floor_index = i
 	var f: Dictionary = FLOORS[i]
 
-	sky_mat.sky_top_color = (f["sky"] as Color).lightened(0.18)
-	sky_mat.sky_horizon_color = (f["sky"] as Color).lightened(0.55)
+	# The sky is only lifted a little off the floor colour: hazy, dusty air, not
+	# the pastel wash the island used to sit in.
+	sky_mat.sky_top_color = (f["sky"] as Color).lightened(0.10)
+	sky_mat.sky_horizon_color = (f["sky"] as Color).lightened(0.32)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
-	sky_mat.ground_bottom_color = (f["sky"] as Color).lightened(0.3)
+	sky_mat.ground_bottom_color = (f["sky"] as Color).lightened(0.15)
 	env.fog_light_color = sky_mat.sky_horizon_color
+	# Ambient is taken from the sky, so the shadow side of everything picks up the
+	# floor's mood instead of the same neutral fill on every floor.
+	env.ambient_light_color = (sky_mat.sky_horizon_color as Color).darkened(0.3)
 	env.fog_density = f["fog"]
 	env.adjustment_saturation = f["sat"]
 	sun.light_color = f["sun"]
@@ -329,7 +338,7 @@ func _pond_and_forest() -> void:
 	pm.bottom_radius = 7.0
 	pm.height = 0.05
 	pond.mesh = pm
-	pond.material_override = _toon(Color("66b8f0"))
+	pond.material_override = _toon(Color("436e8a"))
 	pond.position = Vector3(-32, 0.03, -10)
 	add_child(pond)
 	for i in 45:
@@ -386,8 +395,10 @@ func _add_grass_and_flowers() -> void:
 	shader.code = """
 shader_type spatial;
 render_mode cull_disabled, unshaded;
-uniform vec3 base_color : source_color = vec3(0.45, 0.74, 0.14);
-uniform vec3 tip_color : source_color = vec3(0.80, 0.96, 0.33);
+// Unshaded, so these values are what reaches the screen. Keep them in step with
+// the GRASS slab above, or the blades glow brighter than the ground they grow from.
+uniform vec3 base_color : source_color = vec3(0.16, 0.21, 0.10);
+uniform vec3 tip_color : source_color = vec3(0.33, 0.39, 0.20);
 void vertex() {
 	vec3 wp = MODEL_MATRIX[3].xyz;
 	VERTEX.x += sin(TIME * 1.6 + wp.x * 0.7 + wp.z * 0.5) * 0.14 * UV.y;
@@ -430,14 +441,14 @@ void fragment() {
 	fmat.vertex_color_use_as_albedo = true
 	fmat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
 	fmat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	var colors := [Color("ea3f8f"), Color("3d4ad6"), Color("f6f6ee")]
+	var colors := [Color("8a4a5c"), Color("3d4570"), Color("9c9a88")]
 	var ft: Array[Transform3D] = []
 	var fc: Array[Color] = []
-	for i in 650:
+	for i in 320:
 		var p := Vector3(randf_range(-45, 45), 0, randf_range(-40, 45))
 		if _blocked(p):
 			continue
-		var h := randf_range(0.45, 0.95)
+		var h := randf_range(0.35, 0.75)
 		ft.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1, h, 1)), p + Vector3(0, h * 0.5, 0)))
 		fc.append(colors[randi() % colors.size()])
 	var fmm := MultiMesh.new()
@@ -477,10 +488,10 @@ func _add_rock(pos: Vector3) -> void:
 
 func _add_environment() -> void:
 	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("6ea5ea")
+	sky_mat.sky_top_color = Color("42607f")
 	sky_mat.sky_horizon_color = HORIZON
 	sky_mat.ground_horizon_color = HORIZON
-	sky_mat.ground_bottom_color = Color("9cc0ea")
+	sky_mat.ground_bottom_color = Color("6d7f8b")
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 
@@ -488,26 +499,27 @@ func _add_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("e3ecff")
-	env.ambient_light_energy = 0.85
+	env.ambient_light_color = Color("93a2b5")   # cool fill, replaced per floor from the sky
+	env.ambient_light_energy = 0.22   # low ambient: PS1 shading needs a dark side to band against
 	env.fog_enabled = true
 	env.fog_light_color = HORIZON
-	env.fog_density = 0.003
-	env.glow_enabled = true
-	env.glow_intensity = 0.35
-	env.glow_bloom = 0.08
+	env.fog_density = 0.007
+	env.glow_enabled = false   # no bloom in 1998: the palette stays flat and readable
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.2
+	env.adjustment_saturation = 0.82
+	env.adjustment_contrast = 1.06   # a touch crushed, like a composite signal losing detail
+	env.adjustment_brightness = 0.97
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
 	sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, -30, 0)
-	sun.light_color = Color("fff3d9")
-	sun.light_energy = 1.0
+	# A low sun: long raking shadows are most of what made those old rooms moody.
+	sun.rotation_degrees = Vector3(-32, -35, 0)
+	sun.light_color = Color("e6d2ae")
+	sun.light_energy = 0.78   # under 1.0 keeps the lit side off the clipping point
 	sun.shadow_enabled = true
-	sun.shadow_blur = 2.0
+	sun.shadow_blur = 0.0   # hard, aliased PS1 shadows
 	sun.directional_shadow_max_distance = 120.0
 	add_child(sun)
 
@@ -526,7 +538,7 @@ func _add_sea() -> void:
 
 func _add_clouds() -> void:
 	var cmat := StandardMaterial3D.new()
-	cmat.albedo_color = Color(1, 1, 1)
+	cmat.albedo_color = Color(0.68, 0.70, 0.73)   # overcast cloud, not paper white
 	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	for i in 16:
 		var c := Node3D.new()
@@ -546,13 +558,12 @@ func _add_clouds() -> void:
 
 # --- Builders ----------------------------------------------------------------
 
-func _toon(color: Color) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	mat.roughness = 1.0
-	return mat
+const PS1 := preload("res://ps1.gd")
+
+# Whole world shares the PS1 material library, so sky, cliffs and characters
+# never drift apart in style.
+func _toon(color: Color) -> ShaderMaterial:
+	return PS1.mat(color)
 
 # cap = true: `color` is the dirt/cliff colour and a thin lime grass slab covers the top face.
 func _add_box(pos: Vector3, size: Vector3, rot_deg: Vector3, color: Color, cap := false) -> StaticBody3D:

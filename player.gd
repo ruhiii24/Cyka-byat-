@@ -95,12 +95,6 @@ func _ready() -> void:
 	var cam := Camera3D.new()
 	cam.position.z = 5.0
 	cam.fov = 60.0
-	var attr := CameraAttributesPractical.new()
-	attr.dof_blur_far_enabled = true
-	attr.dof_blur_far_distance = 35.0
-	attr.dof_blur_far_transition = 60.0
-	attr.dof_blur_amount = 0.06
-	cam.attributes = attr
 	pivot.add_child(cam)
 
 	if touch != null:
@@ -121,13 +115,10 @@ func _on_touch_look(d: Vector2) -> void:
 
 # --- Model --------------------------------------------------------------------
 
-func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	m.roughness = 1.0
-	return m
+const PS1 := preload("res://ps1.gd")
+
+func _mat(c: Color) -> ShaderMaterial:
+	return PS1.mat(c)
 
 func _part(parent: Node3D, mesh: Mesh, color: Color, pos: Vector3, scl := Vector3.ONE) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()

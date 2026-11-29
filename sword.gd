@@ -37,20 +37,13 @@ func _process(delta: float) -> void:
 
 # --- The katana itself --------------------------------------------------------
 
-func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	m.roughness = 1.0
-	return m
+const PS1 := preload("res://ps1.gd")
 
-func _frost_mat(c: Color) -> StandardMaterial3D:
-	var m := _mat(c)
-	m.emission_enabled = true
-	m.emission = c
-	m.emission_energy_multiplier = 0.6
-	return m
+func _mat(c: Color) -> ShaderMaterial:
+	return PS1.mat(c)
+
+func _frost_mat(c: Color) -> ShaderMaterial:
+	return PS1.glow(c, 0.6)
 
 func _part(parent: Node3D, mesh: Mesh, color: Color, pos: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()

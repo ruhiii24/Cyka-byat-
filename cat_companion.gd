@@ -71,13 +71,10 @@ func _ready() -> void:
 
 # --- Model --------------------------------------------------------------------
 
-func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	m.roughness = 1.0
-	return m
+const PS1 := preload("res://ps1.gd")
+
+func _mat(c: Color) -> ShaderMaterial:
+	return PS1.mat(c)
 
 func _part(parent: Node3D, mesh: Mesh, color: Color, pos: Vector3, scl := Vector3.ONE) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()

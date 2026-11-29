@@ -35,7 +35,7 @@ func _ready() -> void:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_font_size_override("font_size", 34)
+	label.add_theme_font_size_override("font_size", 22)
 	label.add_theme_color_override("font_color", Color("f8f1df"))
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(label)
@@ -46,7 +46,7 @@ func _ready() -> void:
 	hint.offset_bottom = -40
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.text = "tap to continue"
-	hint.add_theme_font_size_override("font_size", 22)
+	hint.add_theme_font_size_override("font_size", 14)
 	hint.add_theme_color_override("font_color", Color(0.85, 0.8, 0.7, 0.6))
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(hint)

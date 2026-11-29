@@ -193,20 +193,13 @@ func kill() -> void:
 
 # --- Models -------------------------------------------------------------------
 
-func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	m.roughness = 1.0
-	return m
+const PS1 := preload("res://ps1.gd")
 
-func _glow(c: Color) -> StandardMaterial3D:
-	var m := _mat(c)
-	m.emission_enabled = true
-	m.emission = c
-	m.emission_energy_multiplier = 1.8
-	return m
+func _mat(c: Color) -> ShaderMaterial:
+	return PS1.mat(c)
+
+func _glow(c: Color) -> ShaderMaterial:
+	return PS1.glow(c, 1.8)
 
 func _ball(parent: Node3D, color: Color, pos: Vector3, scl := Vector3.ONE) -> MeshInstance3D:
 	var sm := SphereMesh.new()
