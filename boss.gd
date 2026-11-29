@@ -40,6 +40,10 @@ var attack_cd := 2.2
 var windup := 0.0
 var bump_cd := 0.0
 var scale_mul := 1.15
+var skel: Skeleton3D
+var anim: AnimationPlayer
+var _clip := ""
+var slam_t := 0.0
 
 var _layer: CanvasLayer
 var _bar_bg: ColorRect
@@ -54,6 +58,7 @@ func _ready() -> void:
 	scale_mul = 1.15 + tier * 0.12
 	_build_body()
 	_build_model()
+	_build_rig()
 	_build_bar()
 	player = get_tree().get_first_node_in_group("player")
 
@@ -136,6 +141,7 @@ func _start_windup() -> void:
 	_ring(1.2, SLAM_RADIUS, Color(0.95, 0.45, 0.45, 0.55), 0.7)
 
 func _slam() -> void:
+	slam_t = 0.4
 	PS1.set_energy(eye_mat_l, 1.8)
 	PS1.set_energy(eye_mat_r, 1.8)
 	_ring(0.6, SLAM_RADIUS * 1.5, Color(0.85, 0.9, 1.0, 0.7), 0.45)
@@ -180,16 +186,23 @@ func _ring(from_r: float, to_r: float, color: Color, dur: float) -> void:
 # --- Animation ----------------------------------------------------------------
 
 func _animate(delta: float) -> void:
-	var sway := sin(t * 2.6) * 0.06
-	model.position.y = sin(t * 2.6) * 0.05
-	model.rotation.z = sway * 0.3
-	var arm_target := Vector3.ZERO
+	# The guardian's weight is in its skeleton now: the robe sways, the arms lift for a wind-up
+	# and drop on the slam, all on bones instead of a tweened model node.
+	slam_t = maxf(slam_t - delta, 0.0)
 	if windup > 0.0:
-		arm_target = Vector3(-2.2, 0, 0)   # both arms up, about to come down
-	elif alive:
-		arm_target = Vector3(sin(t * 2.6) * 0.18, 0, 0)
-	for arm in [arm_l, arm_r]:
-		arm.rotation.x = lerp_angle(arm.rotation.x, arm_target.x, clampf(9.0 * delta, 0.0, 1.0))
+		_play("windup", 0.2)
+	elif slam_t > 0.0:
+		_play("slam", 0.08)
+	else:
+		_play("idle", 0.3)
+
+func _play(clip: String, blend := 0.25) -> void:
+	if anim == null or not anim.has_animation(clip):
+		return
+	if _clip == clip and anim.is_playing():
+		return
+	anim.play(clip, blend)
+	_clip = clip
 
 # --- Damage -------------------------------------------------------------------
 
@@ -399,3 +412,48 @@ func _hole(parent: Node3D, pos: Vector3, r: float) -> void:
 	mi.position = pos
 	mi.rotation_degrees = Vector3(90, 0, 0)
 	parent.add_child(mi)
+
+# --- Rig ----------------------------------------------------------------------
+
+const Rig := preload("res://rig.gd")
+const AnimLib := preload("res://anim_lib.gd")
+
+func _build_rig() -> void:
+	var defs: Array = [
+		{"name": "root", "head": Vector3(0, 0, 0), "tail": Vector3(0, 0.5, 0), "parent": ""},
+		{"name": "hips", "head": Vector3(0, 0.8, 0), "tail": Vector3(0, 1.6, 0), "parent": "root"},
+		{"name": "chest", "head": Vector3(0, 1.6, 0), "tail": Vector3(0, 2.5, 0), "parent": "hips"},
+		{"name": "head", "head": Vector3(0, 2.5, 0.04), "tail": Vector3(0, 3.6, 0.04), "parent": "chest"},
+		{"name": "arm.L", "head": Vector3(-0.98, 2.16, 0), "tail": Vector3(-1.0, 0.9, 0.1), "parent": "chest"},
+		{"name": "arm.R", "head": Vector3(0.98, 2.16, 0), "tail": Vector3(1.0, 0.9, 0.1), "parent": "chest"},
+	]
+	skel = Rig.make_skeleton(model, defs)
+	Rig.attach_parts(model, skel, defs)
+	anim = AnimLib.make_player(model, skel, _clips())
+	_play("idle", 0.0)
+
+func _clips() -> Dictionary:
+	var Z := Vector3.ZERO
+	return {
+		"idle": {"len": 3.0, "loop": true, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Z], [1.5, Vector3(0, 0.03, 0)], [3.0, Z]]},
+			{"bone": "chest", "rot": [[0.0, Z], [1.5, Vector3(1, 0, 2.5)], [3.0, Z]]},
+			{"bone": "head", "rot": [[0.0, Z], [1.0, Vector3(-2, 5, 0)], [2.2, Vector3(1, -5, 2)], [3.0, Z]]},
+			{"bone": "arm.L", "rot": [[0.0, Z], [1.5, Vector3(3, 0, 4)], [3.0, Z]]},
+			{"bone": "arm.R", "rot": [[0.0, Z], [1.5, Vector3(3, 0, -4)], [3.0, Z]]},
+		]},
+		"windup": {"len": 0.7, "loop": false, "tracks": [
+			{"bone": "arm.L", "rot": [[0.0, Z], [0.7, Vector3(-150, 0, 18)]]},
+			{"bone": "arm.R", "rot": [[0.0, Z], [0.7, Vector3(-150, 0, -18)]]},
+			{"bone": "chest", "rot": [[0.0, Z], [0.7, Vector3(-8, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Z], [0.7, Vector3(-10, 0, 0)]]},
+			{"bone": "hips", "pos": [[0.0, Z], [0.7, Vector3(0, -0.08, 0)]]},
+		]},
+		"slam": {"len": 0.4, "loop": false, "tracks": [
+			{"bone": "arm.L", "rot": [[0.0, Vector3(-150, 0, 18)], [0.18, Vector3(30, 0, 8)]]},
+			{"bone": "arm.R", "rot": [[0.0, Vector3(-150, 0, -18)], [0.18, Vector3(30, 0, -8)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(-8, 0, 0)], [0.18, Vector3(16, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(-10, 0, 0)], [0.18, Vector3(8, 0, 0)]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.08, 0)], [0.18, Vector3(0, -0.2, 0)], [0.4, Vector3(0, 0, 0)]]},
+		]},
+	}

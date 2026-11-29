@@ -3,10 +3,10 @@ extends CharacterBody3D
 # onto, sits down when you stop, and meows now and then. Never fights and never blocks you - she is
 # company, so the only job here is "stay close and be cute".
 #
-# Her body is the user's own low-poly cat (cat_front_4x_5mb.glb): a single sculpted sitting mesh
-# with a painted fur texture and no skeleton. That means the motion has to live in the whole body -
-# a bob, a lean into turns, a stretch on the hop - instead of swinging limbs, and the sitting pose
-# she is sculpted in is the one she holds whenever she has caught up and you stop.
+# Her body is the user's own low-poly cat (cat_rigged.glb), now with a real Skeleton3D through the
+# spine, neck, head and ears. She is sculpted in one sitting pose, so the legs stay as they are and
+# the life comes from the parts a cat actually talks with: head turns and tilts, ear flicks,
+# breathing, blinking, and a whole-body bounce when she trots.
 
 const SPEED := 6.2
 const FOLLOW_DIST := 1.9        # close enough to feel like company, far enough not to trip you
@@ -20,28 +20,29 @@ const HIGH_ENOUGH := 1.1        # player this far above the cat means "hop up af
 const TELEPORT_DIST := 26.0     # never lose her: a bigger gap than this and she pops back in
 const MEOW_MIN := 7.0
 const MEOW_MAX := 17.0
+const SLEEP_AFTER := 18.0       # she has been by your side this long without a move: nap time
 
-const CAT_SCENE := preload("res://cat_front_4x_5mb.glb")
+const CAT_SCENE := preload("res://cat_rigged.glb")
 const CAT_SCALE := 1.0          # the mesh is 0.95 m tall sitting at 1x, which puts her head at
                                 # Rukia's chest: bigger than the old hand-built cat, but she must
                                 # not tower over the player or she stops being a companion
 const CAT_FEET := 0.474805      # the GLB's origin is mid-body, so this lifts her feet onto y = 0
 const CAT_FACE := PI            # sculpted looking +Z, and the game's forward is -Z
 
-const BOB := 0.06               # trot bounce, metres
-const SQUASH := 0.04            # how much she stretches on each bound
-const LEAN := 0.22              # radians she banks into a turn
-const BREATH := 0.012           # idle breathing, so a sitting cat still looks alive
 const MEOW_Y := 1.25
 
 const MEOWS := ["meow", "meow ♪", "mrrp", "prrrt", "mew"]
 
 const PS1 := preload("res://ps1.gd")
+const Anim := preload("res://anim_lib.gd")
 
 var player: Node3D = null       # set by main.gd before the node enters the tree
 var model: Node3D
 var fluff: Node3D
 var cat_mesh: MeshInstance3D
+var skel: Skeleton3D
+var anim: AnimationPlayer
+var face: Node3D
 var meow: Label3D
 var meow_t := 0.0
 var meow_tween: Tween = null
@@ -50,6 +51,10 @@ var walk_t := 0.0               # trot cycle
 var breath_t := 0.0             # idle cycle, kept apart so stopping does not freeze her
 var lean := 0.0
 var face_yaw := 0.0
+var still_t := 0.0
+var _state := ""
+var _reaction := ""
+var _reaction_t := 0.0
 
 func _ready() -> void:
 	meow_t = randf_range(3.0, 6.0)   # first meow early, so you notice her straight away
@@ -100,6 +105,24 @@ func _build_model() -> void:
 	cat_mesh = _first_mesh(cat)
 	if cat_mesh != null:
 		_apply_painted_material(cat_mesh)
+	skel = _first_skeleton(cat)
+	if skel != null:
+		anim = Anim.make_player(cat, skel, _cat_clips())
+		var holder := BoneAttachment3D.new()
+		holder.bone_name = "head"
+		skel.add_child(holder)
+		face = preload("res://face.gd").new()
+		holder.add_child(face)
+		face.setup({
+			"eye_l": Vector3(-0.055, 0.200, 0.272),
+			"eye_r": Vector3(0.055, 0.200, 0.272),
+			"eye_size": Vector2(0.050, 0.030),
+			"mouth": Vector3(0.0, 0.152, 0.268),
+			"mouth_w": 0.020,
+			"skin": Color("d99055"),
+			"ink": Color("2a1a12"),
+		}, skel, "head")
+		_play("idle")
 
 	# The sun rakes low across the island, so her painted fur and cream bib would sit in blue
 	# shadow and read as grey. A small warm light travels with her (1998 games did the same for
@@ -118,6 +141,15 @@ func _first_mesh(n: Node) -> MeshInstance3D:
 		return n
 	for c in n.get_children():
 		var found := _first_mesh(c)
+		if found != null:
+			return found
+	return null
+
+func _first_skeleton(n: Node) -> Skeleton3D:
+	if n is Skeleton3D:
+		return n
+	for c in n.get_children():
+		var found := _first_skeleton(c)
 		if found != null:
 			return found
 	return null
@@ -179,6 +211,88 @@ func _pop_next_to_player() -> void:
 
 # --- Animation ----------------------------------------------------------------
 
+func _cat_clips() -> Dictionary:
+	var Z := Vector3.ZERO
+	return {
+		"idle": {"len": 3.4, "loop": true, "tracks": [
+			{"bone": "chest", "rot": [[0.0, Z], [1.7, Vector3(1.4, 0, 0)], [3.4, Z]]},
+			{"bone": "hips", "pos": [[0.0, Z], [1.7, Vector3(0, 0.006, 0)], [3.4, Z]]},
+			{"bone": "neck", "rot": [[0.0, Z], [1.0, Vector3(0, 4, 0)], [2.2, Vector3(0, -5, 0)], [3.4, Z]]},
+			{"bone": "head", "rot": [[0.0, Z], [0.8, Vector3(-2, 6, 3)], [1.6, Vector3(1, 2, -2)], [2.6, Vector3(-1, -7, 2)], [3.4, Z]]},
+			{"bone": "ear.L", "rot": [[0.0, Z], [1.1, Z], [1.2, Vector3(0, 0, 14)], [1.35, Z], [3.4, Z]]},
+			{"bone": "ear.R", "rot": [[0.0, Z], [2.3, Z], [2.4, Vector3(0, 0, -12)], [2.55, Z], [3.4, Z]]},
+		]},
+		"trot": {"len": 0.5, "loop": true, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Z], [0.125, Vector3(0, 0.055, 0)], [0.25, Z], [0.375, Vector3(0, 0.055, 0)], [0.5, Z]]},
+			{"bone": "spine", "rot": [[0.0, Vector3(-3, 0, 0)], [0.25, Vector3(3, 0, 0)], [0.5, Vector3(-3, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(3, 0, 0)], [0.25, Vector3(-3, 0, 0)], [0.5, Vector3(3, 0, 0)]]},
+			{"bone": "neck", "rot": [[0.0, Vector3(-2, 0, 0)], [0.25, Vector3(2, 0, 0)], [0.5, Vector3(-2, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(3, 0, 2)], [0.25, Vector3(-2, 0, -2)], [0.5, Vector3(3, 0, 2)]]},
+			{"bone": "ear.L", "rot": [[0.0, Vector3(0, 0, 6)], [0.25, Vector3(0, 0, -4)], [0.5, Vector3(0, 0, 6)]]},
+			{"bone": "ear.R", "rot": [[0.0, Vector3(0, 0, -4)], [0.25, Vector3(0, 0, 6)], [0.5, Vector3(0, 0, -4)]]},
+		]},
+		"hop": {"len": 0.34, "loop": false, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Z], [0.12, Vector3(0, 0.07, 0)], [0.34, Z]]},
+			{"bone": "spine", "rot": [[0.0, Z], [0.12, Vector3(-8, 0, 0)], [0.34, Z]]},
+			{"bone": "neck", "rot": [[0.0, Z], [0.12, Vector3(-5, 0, 0)], [0.34, Z]]},
+			{"bone": "head", "rot": [[0.0, Z], [0.12, Vector3(9, 0, 0)], [0.34, Z]]},
+		]},
+		"greet": {"len": 1.1, "loop": false, "tracks": [
+			{"bone": "neck", "rot": [[0.0, Z], [0.2, Vector3(-10, 0, 0)], [0.9, Vector3(-8, 0, 0)], [1.1, Z]]},
+			{"bone": "head", "rot": [[0.0, Z], [0.2, Vector3(-12, 0, 4)], [0.6, Vector3(-8, 0, -4)], [1.1, Z]]},
+			{"bone": "ear.L", "rot": [[0.0, Z], [0.2, Vector3(0, 0, 12)], [1.1, Z]]},
+			{"bone": "ear.R", "rot": [[0.0, Z], [0.2, Vector3(0, 0, -12)], [1.1, Z]]},
+			{"bone": "hips", "pos": [[0.0, Z], [0.2, Vector3(0, 0.03, 0)], [0.6, Z], [1.1, Z]]},
+		]},
+		"purr": {"len": 0.5, "loop": true, "tracks": [
+			{"bone": "chest", "rot": [[0.0, Z], [0.125, Vector3(1.6, 0, 0)], [0.25, Z], [0.375, Vector3(1.6, 0, 0)], [0.5, Z]]},
+			{"bone": "head", "rot": [[0.0, Z], [0.25, Vector3(1, 3, 0)], [0.5, Z]]},
+		]},
+		"stretch": {"len": 1.6, "loop": false, "tracks": [
+			{"bone": "spine", "rot": [[0.0, Z], [0.5, Vector3(-10, 0, 0)], [1.2, Vector3(-8, 0, 0)], [1.6, Z]]},
+			{"bone": "chest", "rot": [[0.0, Z], [0.5, Vector3(-6, 0, 0)], [1.6, Z]]},
+			{"bone": "neck", "rot": [[0.0, Z], [0.5, Vector3(-14, 0, 0)], [1.2, Vector3(-10, 0, 0)], [1.6, Z]]},
+			{"bone": "head", "rot": [[0.0, Z], [0.5, Vector3(-16, 0, 0)], [1.2, Vector3(-12, 0, 0)], [1.6, Z]]},
+			{"bone": "hips", "pos": [[0.0, Z], [0.5, Vector3(0, -0.03, 0)], [1.6, Z]]},
+		]},
+		"sleep": {"len": 4.0, "loop": true, "tracks": [
+			{"bone": "neck", "rot": [[0.0, Vector3(16, 0, 0)], [2.0, Vector3(18, 0, 0)], [4.0, Vector3(16, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(26, 0, 4)], [2.0, Vector3(29, 0, 4)], [4.0, Vector3(26, 0, 4)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(4, 0, 0)], [2.0, Vector3(6, 0, 0)], [4.0, Vector3(4, 0, 0)]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.015, 0)], [2.0, Vector3(0, -0.02, 0)], [4.0, Vector3(0, -0.015, 0)]]},
+			{"bone": "ear.L", "rot": [[0.0, Vector3(0, 0, -10)]]},
+			{"bone": "ear.R", "rot": [[0.0, Vector3(0, 0, 10)]]},
+		]},
+	}
+
+func _play(clip: String, blend := 0.2) -> void:
+	if anim == null or not anim.has_animation(clip):
+		return
+	if _state == clip and anim.is_playing():
+		return
+	anim.play(clip, blend)
+	_state = clip
+
+func react(id: String) -> void:
+	# The cat answers whatever the player just did, so emotes feel like a conversation.
+	if anim == null:
+		return
+	match id:
+		"wave":
+			_reaction = "greet"
+			_say_meow()
+		"dance":
+			_reaction = "purr"
+		"cheer":
+			_reaction = "hop"
+		"heart":
+			_reaction = "purr"
+			_say_meow()
+		_:
+			_reaction = "greet"
+	_reaction_t = 1.6
+	_play(_reaction, 0.12)
+
 func _process(delta: float) -> void:
 	if model == null:
 		return
@@ -190,19 +304,31 @@ func _process(delta: float) -> void:
 
 	model.rotation.y = lerp_angle(model.rotation.y, face_yaw, clampf(TURN * delta, 0.0, 1.0))
 	# She is a heavy animal in a stiff pose, so she banks into a turn instead of pivoting flat.
-	var want_lean := clampf(wrapf(face_yaw - model.rotation.y, -PI, PI) * 1.4, -LEAN, LEAN) * trot
+	var want_lean := clampf(wrapf(face_yaw - model.rotation.y, -PI, PI) * 1.4, -0.22, 0.22) * trot
 	lean = lerpf(lean, want_lean, clampf(8.0 * delta, 0.0, 1.0))
 	fluff.rotation.z = lean
 
-	# Trotting is a two-beat bound through the whole body: up, stretch, down. Idle is a slow
-	# breath on top of it so the sculpted sitting pose does not look like a statue.
-	var bounce := absf(sin(walk_t)) * BOB * trot
-	var stretch := sin(walk_t * 2.0) * SQUASH * trot
-	var breathing := sin(breath_t * 1.8) * BREATH * (1.0 - trot)
-	fluff.position.y = bounce
-	fluff.scale = Vector3(1.0 - stretch * 0.5, 1.0 + stretch + breathing, 1.0 - stretch * 0.5)
-	# Nose up while she rises off a hop, down while she drops, so the jump reads as effort.
-	fluff.rotation.x = clampf(velocity.y, -4.0, 6.0) * 0.02
+	# The clips do the breathing, ear flicks and head turns; this only decides which one is right.
+	if speed > 0.4:
+		still_t = 0.0
+	else:
+		still_t += delta
+	_reaction_t = maxf(_reaction_t - delta, 0.0)
+	if _reaction_t <= 0.0:
+		_reaction = ""
+	if _reaction != "":
+		_play(_reaction, 0.15)
+	elif not is_on_floor():
+		_play("hop", 0.08)
+	elif speed > 0.4:
+		_play("trot", 0.15)
+	elif still_t > SLEEP_AFTER:
+		_play("sleep", 0.5)
+	else:
+		_play("idle", 0.3)
+
+	if face != null:
+		face.call("set_mood", "sleepy" if (still_t > SLEEP_AFTER and _reaction == "") else "happy")
 
 	meow_t -= delta
 	if meow_t <= 0.0:

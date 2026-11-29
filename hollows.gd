@@ -32,12 +32,16 @@ var t := 0.0
 var wander_t := 0.0
 var wander_dir := Vector3.ZERO
 var bump_cd := 0.0
+var skel: Skeleton3D
+var anim: AnimationPlayer
+var _clip := ""
 
 func _ready() -> void:
 	add_to_group("hollows")
 	home = global_position
 	_build_body()
 	_build_model()
+	_build_rig()
 	player = get_tree().get_first_node_in_group("player")
 	if player == null:
 		player = _find_player(get_tree().current_scene)
@@ -137,15 +141,19 @@ func _physics_process(delta: float) -> void:
 	_check_player()
 
 func _animate(delta: float) -> void:
-	var bob := sin(t * 7.0) * 0.05
+	# The body's life now comes from bone animation, not from shaking the whole model about.
 	if kind == "wisp":
-		model.position.y = sin(t * 2.2 + 1.0) * 0.12
-		model.rotation.z = sin(t * 2.0) * 0.12
-	else:
-		model.position.y = absf(bob)
-		model.rotation.z = sin(t * 7.0) * 0.03
-		if alive and randf() < delta * 0.6:
-			model.rotation.y += randf_range(-0.05, 0.05)   # twitchy, creepy little jitters
+		model.position.y = sin(t * 2.2 + 1.0) * 0.12   # it hovers, so the root may float
+	var speed := Vector2(velocity.x, velocity.z).length()
+	_play("walk" if speed > 0.3 else "idle", 0.2)
+
+func _play(clip: String, blend := 0.2) -> void:
+	if anim == null or not anim.has_animation(clip):
+		return
+	if _clip == clip and anim.is_playing():
+		return
+	anim.play(clip, blend)
+	_clip = clip
 
 func _check_player() -> void:
 	if player == null or not is_instance_valid(player):
@@ -343,3 +351,111 @@ func _build_wisp() -> void:
 	_eye(model, Vector3(-0.2, 1.42, 0.35), Vector3(0.24, 0.3, 0.14))
 	_eye(model, Vector3(0.2, 1.42, 0.35), Vector3(0.24, 0.3, 0.14))
 	_hole(model, Vector3(0, 1.02, 0.26), 0.12)
+
+# --- Rig ----------------------------------------------------------------------
+# Every part is hung on a bone, so the walk is a real skeleton swinging limbs instead of a model
+# sliding across the floor. The bone table is per kind, in model space, feet at y = 0.
+
+const Rig := preload("res://rig.gd")
+const AnimLib := preload("res://anim_lib.gd")
+
+func _bone_defs() -> Array:
+	var d: Array = []
+	match kind:
+		"beast":
+			d = [
+				{"name": "root", "head": Vector3(0, 0, 0), "tail": Vector3(0, 0.3, 0), "parent": ""},
+				{"name": "body", "head": Vector3(0, 0.75, -0.1), "tail": Vector3(0, 1.0, -0.1), "parent": "root"},
+				{"name": "head", "head": Vector3(0, 0.86, 0.55), "tail": Vector3(0, 0.9, 1.2), "parent": "body"},
+				{"name": "leg.FL", "head": Vector3(-0.42, 0.5, 0.55), "tail": Vector3(-0.42, 0.05, 0.55), "parent": "body"},
+				{"name": "leg.FR", "head": Vector3(0.42, 0.5, 0.55), "tail": Vector3(0.42, 0.05, 0.55), "parent": "body"},
+				{"name": "leg.BL", "head": Vector3(-0.42, 0.5, -0.7), "tail": Vector3(-0.42, 0.05, -0.7), "parent": "body"},
+				{"name": "leg.BR", "head": Vector3(0.42, 0.5, -0.7), "tail": Vector3(0.42, 0.05, -0.7), "parent": "body"},
+			]
+		"brute":
+			d = [
+				{"name": "root", "head": Vector3(0, 0, 0), "tail": Vector3(0, 0.4, 0), "parent": ""},
+				{"name": "hips", "head": Vector3(0, 0.9, 0), "tail": Vector3(0, 1.5, 0), "parent": "root"},
+				{"name": "chest", "head": Vector3(0, 1.5, 0), "tail": Vector3(0, 2.1, 0), "parent": "hips"},
+				{"name": "head", "head": Vector3(0, 2.1, 0.05), "tail": Vector3(0, 2.8, 0.05), "parent": "chest"},
+				{"name": "arm.L", "head": Vector3(-0.9, 2.0, 0), "tail": Vector3(-0.66, 0.5, 0.12), "parent": "chest"},
+				{"name": "arm.R", "head": Vector3(0.9, 2.0, 0), "tail": Vector3(0.66, 0.5, 0.12), "parent": "chest"},
+				{"name": "leg.L", "head": Vector3(-0.24, 0.55, 0), "tail": Vector3(-0.24, 0.02, 0), "parent": "hips"},
+				{"name": "leg.R", "head": Vector3(0.24, 0.55, 0), "tail": Vector3(0.24, 0.02, 0), "parent": "hips"},
+			]
+		"wisp":
+			d = [
+				{"name": "root", "head": Vector3(0, 0.4, 0), "tail": Vector3(0, 0.8, 0), "parent": ""},
+				{"name": "body", "head": Vector3(0, 0.8, 0), "tail": Vector3(0, 1.3, 0), "parent": "root"},
+				{"name": "head", "head": Vector3(0, 1.3, 0.1), "tail": Vector3(0, 1.7, 0.1), "parent": "body"},
+				{"name": "arm.L", "head": Vector3(-0.3, 1.2, 0.02), "tail": Vector3(-0.42, 1.35, 0.02), "parent": "body"},
+				{"name": "arm.R", "head": Vector3(0.3, 1.2, 0.02), "tail": Vector3(0.42, 1.35, 0.02), "parent": "body"},
+			]
+		_:
+			d = [
+				{"name": "root", "head": Vector3(0, 0, 0), "tail": Vector3(0, 0.4, 0), "parent": ""},
+				{"name": "hips", "head": Vector3(0, 0.6, 0), "tail": Vector3(0, 1.05, 0), "parent": "root"},
+				{"name": "chest", "head": Vector3(0, 1.05, 0), "tail": Vector3(0, 1.5, 0), "parent": "hips"},
+				{"name": "head", "head": Vector3(0, 1.5, 0.02), "tail": Vector3(0, 2.0, 0.02), "parent": "chest"},
+				{"name": "arm.L", "head": Vector3(-0.36, 1.3, 0.02), "tail": Vector3(-0.36, 0.62, 0.06), "parent": "chest"},
+				{"name": "arm.R", "head": Vector3(0.36, 1.3, 0.02), "tail": Vector3(0.36, 0.62, 0.06), "parent": "chest"},
+				{"name": "leg.L", "head": Vector3(-0.15, 0.65, 0), "tail": Vector3(-0.15, 0.05, 0), "parent": "hips"},
+				{"name": "leg.R", "head": Vector3(0.15, 0.65, 0), "tail": Vector3(0.15, 0.05, 0), "parent": "hips"},
+			]
+	return d
+
+func _build_rig() -> void:
+	var defs := _bone_defs()
+	skel = Rig.make_skeleton(model, defs)
+	Rig.attach_parts(model, skel, defs)
+	anim = AnimLib.make_player(model, skel, _clips())
+	_play("idle", 0.0)
+
+func _clips() -> Dictionary:
+	var Z := Vector3.ZERO
+	if kind == "wisp":
+		return {
+			"idle": {"len": 3.0, "loop": true, "tracks": [
+				{"bone": "body", "rot": [[0.0, Z], [1.5, Vector3(4, 0, 2)], [3.0, Z]]},
+				{"bone": "head", "rot": [[0.0, Z], [0.8, Vector3(0, 6, 0)], [2.2, Vector3(0, -6, 0)], [3.0, Z]]},
+				{"bone": "arm.L", "rot": [[0.0, Vector3(0, 0, 10)], [1.5, Vector3(0, 0, -6)], [3.0, Vector3(0, 0, 10)]]},
+				{"bone": "arm.R", "rot": [[0.0, Vector3(0, 0, -6)], [1.5, Vector3(0, 0, 10)], [3.0, Vector3(0, 0, -6)]]},
+			]},
+			"walk": {"len": 1.1, "loop": true, "tracks": [
+				{"bone": "body", "rot": [[0.0, Vector3(5, 0, 0)], [0.55, Vector3(-5, 0, 0)], [1.1, Vector3(5, 0, 0)]]},
+				{"bone": "head", "rot": [[0.0, Vector3(-4, 0, 0)], [0.55, Vector3(4, 0, 0)], [1.1, Vector3(-4, 0, 0)]]},
+				{"bone": "arm.L", "rot": [[0.0, Vector3(-18, 0, 8)], [1.1, Vector3(18, 0, 8)]]},
+				{"bone": "arm.R", "rot": [[0.0, Vector3(18, 0, -8)], [1.1, Vector3(-18, 0, -8)]]},
+			]},
+		}
+	if kind == "beast":
+		return {
+			"idle": {"len": 2.6, "loop": true, "tracks": [
+				{"bone": "body", "rot": [[0.0, Z], [1.3, Vector3(2, 0, 0)], [2.6, Z]]},
+				{"bone": "head", "rot": [[0.0, Z], [0.9, Vector3(-3, 5, 0)], [2.0, Vector3(2, -4, 0)], [2.6, Z]]},
+			]},
+			"walk": {"len": 0.9, "loop": true, "tracks": [
+				{"bone": "body", "pos": [[0.0, Z], [0.225, Vector3(0, 0.03, 0)], [0.45, Z], [0.675, Vector3(0, 0.03, 0)], [0.9, Z]]},
+				{"bone": "leg.FL", "rot": [[0.0, Vector3(-22, 0, 0)], [0.45, Vector3(22, 0, 0)], [0.9, Vector3(-22, 0, 0)]]},
+				{"bone": "leg.BR", "rot": [[0.0, Vector3(-22, 0, 0)], [0.45, Vector3(22, 0, 0)], [0.9, Vector3(-22, 0, 0)]]},
+				{"bone": "leg.FR", "rot": [[0.0, Vector3(22, 0, 0)], [0.45, Vector3(-22, 0, 0)], [0.9, Vector3(22, 0, 0)]]},
+				{"bone": "leg.BL", "rot": [[0.0, Vector3(22, 0, 0)], [0.45, Vector3(-22, 0, 0)], [0.9, Vector3(22, 0, 0)]]},
+				{"bone": "head", "rot": [[0.0, Vector3(2, 0, 3)], [0.45, Vector3(2, 0, -3)], [0.9, Vector3(2, 0, 3)]]},
+			]},
+		}
+	return {
+		"idle": {"len": 2.8, "loop": true, "tracks": [
+			{"bone": "chest", "rot": [[0.0, Z], [1.4, Vector3(1, 0, 2.5)], [2.8, Z]]},
+			{"bone": "head", "rot": [[0.0, Z], [0.8, Vector3(-2, 5, 0)], [2.0, Vector3(1, -6, 2)], [2.8, Z]]},
+			{"bone": "arm.L", "rot": [[0.0, Z], [1.4, Vector3(2, 0, 3)], [2.8, Z]]},
+			{"bone": "arm.R", "rot": [[0.0, Z], [1.4, Vector3(-2, 0, -3)], [2.8, Z]]},
+		]},
+		"walk": {"len": 1.0, "loop": true, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Z], [0.25, Vector3(0, 0.035, 0)], [0.5, Z], [0.75, Vector3(0, 0.035, 0)], [1.0, Z]]},
+			{"bone": "leg.L", "rot": [[0.0, Vector3(-24, 0, 0)], [0.5, Vector3(24, 0, 0)], [1.0, Vector3(-24, 0, 0)]]},
+			{"bone": "leg.R", "rot": [[0.0, Vector3(24, 0, 0)], [0.5, Vector3(-24, 0, 0)], [1.0, Vector3(24, 0, 0)]]},
+			{"bone": "arm.L", "rot": [[0.0, Vector3(16, 0, 0)], [0.5, Vector3(-16, 0, 0)], [1.0, Vector3(16, 0, 0)]]},
+			{"bone": "arm.R", "rot": [[0.0, Vector3(-16, 0, 0)], [0.5, Vector3(16, 0, 0)], [1.0, Vector3(-16, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(0, 5, 0)], [0.5, Vector3(0, -5, 0)], [1.0, Vector3(0, 5, 0)]]},
+		]},
+	}

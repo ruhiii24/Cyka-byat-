@@ -3,6 +3,12 @@ extends CharacterBody3D
 # and raycast-based ledge climbing.
 # PC: WASD/arrows move, Space jump (again in the air = double jump), mouse look, Esc frees mouse.
 # Mobile: the on-screen joystick and jump button from touch_controls.gd.
+#
+# The body is the user's Rukia GLB, rigged with a real Skeleton3D (see the *rigged.glb files).
+# Animations are built in code by anim_lib.gd, the skirt and sleeves are simulated by cloth.gd,
+# and blinking / mood are the overlays in face.gd. Idle long enough and she sits down.
+
+signal emoted(id: String)
 
 const SPEED := 5.0
 const JUMP_VELOCITY := 6.5
@@ -23,10 +29,10 @@ const HEAD_Y := 1.8
 const MAX_LEDGE_Y := 2.3
 const FALL_Y := -8.0
 
-const SKIN := Color("f7f2ea")
-const HAIR := Color("2a2a2f")
-const SHIRT := Color("e9cba3")
-const SHORTS := Color("1d1d21")
+const SIT_AFTER := 8.0            # seconds of standing still before she sits down
+const RUN_SPEED := 4.2
+const EMOTES := ["wave", "dance", "cheer", "heart"]
+
 const DUST := Color("f4ecda")
 
 var touch: Node = null             # set by main.gd
@@ -53,17 +59,19 @@ var outfit_t := 0.0
 
 var model: Node3D       # faces the move direction (yaw)
 var roll_pivot: Node3D  # rotates for the landing roll, centred on the body
-var rig: Node3D         # the scaled visual parts
-var head: Node3D
-var arm_l: Node3D
-var arm_r: Node3D
-var leg_l: Node3D
-var leg_r: Node3D
+var rig: Node3D         # the primitive fallback body, hidden once the GLB is in
 var shadow: MeshInstance3D
 var pivot: Node3D
 var roll_tween: Tween
 var walk_t := 0.0
 var idle_t := 0.0
+
+var _state := ""
+var _emote := ""
+var _sitting := false
+var _idle_time := 0.0
+var _lock_t := 0.0
+var _mood := ""
 
 var fx_run: CPUParticles3D
 var fx_jump: CPUParticles3D
@@ -71,6 +79,9 @@ var fx_djump: CPUParticles3D
 var fx_land: CPUParticles3D
 var fx_grab: CPUParticles3D
 var fx_climb: CPUParticles3D
+
+const PS1 := preload("res://ps1.gd")
+const Anim := preload("res://anim_lib.gd")
 
 func _ready() -> void:
 	add_to_group("player")
@@ -115,8 +126,6 @@ func _on_touch_look(d: Vector2) -> void:
 
 # --- Model --------------------------------------------------------------------
 
-const PS1 := preload("res://ps1.gd")
-
 func _mat(c: Color) -> ShaderMaterial:
 	return PS1.mat(c)
 
@@ -143,16 +152,8 @@ func _capsule(r: float, h: float) -> CapsuleMesh:
 	c.height = h
 	return c
 
-func _cone(r: float, h: float, sides := 5) -> CylinderMesh:
-	var c := CylinderMesh.new()
-	c.top_radius = 0.0
-	c.bottom_radius = r
-	c.height = h
-	c.radial_segments = sides
-	c.rings = 1
-	return c
-
 func _build_model() -> void:
+	# Kept as a fallback in case an outfit ever fails to load; it is hidden when the GLB is in.
 	model = Node3D.new()
 	add_child(model)
 	roll_pivot = Node3D.new()
@@ -162,66 +163,118 @@ func _build_model() -> void:
 	rig.scale = Vector3.ONE * 0.8
 	rig.position.y = -0.8
 	roll_pivot.add_child(rig)
+	_part(rig, _box(0.55, 0.5, 0.38), Color("e9cba3"), Vector3(0, 0.92, 0))
+	_part(rig, _box(0.58, 0.28, 0.4), Color("1d1d21"), Vector3(0, 0.62, 0))
 
-	_part(rig, _box(0.55, 0.5, 0.38), SHIRT, Vector3(0, 0.92, 0))
-	_part(rig, _box(0.58, 0.28, 0.4), SHORTS, Vector3(0, 0.62, 0))
-
-	head = Node3D.new()
-	head.position = Vector3(0, 1.55, 0)
-	rig.add_child(head)
-	_part(head, _ball(), SKIN, Vector3.ZERO, Vector3(1.15, 0.95, 0.95))
-	for s in [-1.0, 1.0]:
-		_part(head, _ball(), HAIR, Vector3(0.21 * s, -0.02, -0.43), Vector3(0.15, 0.24, 0.06))
-		_part(head, _ball(), Color.WHITE, Vector3(0.21 * s + 0.02, 0.04, -0.465), Vector3(0.05, 0.07, 0.03))
-
-	_part(head, _ball(), HAIR, Vector3(0, 0.2, 0.06), Vector3(1.18, 0.72, 1.1))
-	var spikes := 11
-	for i in spikes:
-		var a := TAU * i / spikes
-		var front := sin(a) < -0.55
-		var dir: Vector3
-		var base: Vector3
-		if front:
-			dir = Vector3(cos(a) * 0.15, -1.0, 0.0).normalized()
-			base = Vector3(cos(a) * 0.5, 0.3, -0.4)
-		else:
-			dir = Vector3(cos(a) * 0.85, -0.45, sin(a) * 0.85).normalized()
-			base = Vector3(cos(a) * 0.5, 0.22, sin(a) * 0.5)
-		var spike := MeshInstance3D.new()
-		spike.mesh = _cone(0.17, 0.62 if not front else 0.4, 4)
-		spike.material_override = _mat(HAIR)
-		spike.basis = Basis(Quaternion(Vector3.UP, dir))
-		spike.position = base + dir * 0.2
-		head.add_child(spike)
-	var ahoge := _part(head, _cone(0.05, 0.35, 4), HAIR, Vector3(0.05, 0.68, 0))
-	ahoge.rotation.z = -0.4
-
-	arm_l = _limb(Vector3(-0.36, 1.1, 0), SKIN, 0.09, 0.42, false)
-	arm_r = _limb(Vector3(0.36, 1.1, 0), SKIN, 0.09, 0.42, false)
-	leg_l = _limb(Vector3(-0.14, 0.47, 0), SKIN, 0.1, 0.38, true)
-	leg_r = _limb(Vector3(0.14, 0.47, 0), SKIN, 0.1, 0.38, true)
-
-# --- Outfits and sword --------------------------------------------------------
+# --- Outfits, rig and animations ------------------------------------------------
 
 func _build_outfits() -> void:
 	outfit_holder = Node3D.new()
 	outfit_holder.rotation.y = PI   # the GLBs face +Z, this controller's forward is -Z
 	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8
 	roll_pivot.add_child(outfit_holder)
-	rig.visible = false   # the primitive chibi is only a fallback now
-	for entry in [["school", "res://rukia_school_uniform_fixed_v21.glb"], ["reaper", "res://rukia_reaper_kimono_fixed_v5.glb"]]:
+	rig.visible = false
+	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged.glb"]]:
 		var body: Node3D = (load(entry[1]) as PackedScene).instantiate()
 		body.scale = Vector3.ONE * OUT_SCALE
 		body.visible = entry[0] == outfit
 		outfit_holder.add_child(body)
-		outfits[entry[0]] = body
+		outfits[entry[0]] = _rig_body(entry[0], body)
+	_play("idle", 0.0)
+
+func _rig_body(id: String, body: Node3D) -> Dictionary:
+	var record := {"body": body, "skel": null, "anim": null, "cloth": null, "face": null}
+	var skel := _find_skeleton(body)
+	if skel == null:
+		return record
+	_paint(body)
+	record["skel"] = skel
+	record["anim"] = Anim.make_player(body, skel, _biped_clips())
+	if id == "school":
+		# The school skirt is a separate pleated shell, so a spring chain on its four hem bones
+		# swings it like cloth. The reaper's kimono is one solid column weighted across its whole
+		# height - simulating that would shear the robe, so it moves with the spine instead.
+		var cloth: Node = preload("res://cloth.gd").new()
+		cloth.setup(skel, [["skirt.F", "skirt.B", "skirt.L", "skirt.R"]])
+		body.add_child(cloth)
+		record["cloth"] = cloth
+	var holder := BoneAttachment3D.new()
+	holder.bone_name = "head"
+	skel.add_child(holder)
+	var face: Node = preload("res://face.gd").new()
+	holder.add_child(face)
+	face.setup({
+		"eye_l": Vector3(-0.057, 0.291, 0.126),
+		"eye_r": Vector3(0.057, 0.291, 0.126),
+		"eye_size": Vector2(0.052, 0.052),
+		"mouth": Vector3(0.0, 0.242, 0.139),
+		"mouth_w": 0.026,
+		"skin": Color("f2d6c6"),
+	}, skel, "head")
+	record["face"] = face
+	return record
+
+func _find_skeleton(n: Node) -> Skeleton3D:
+	if n is Skeleton3D:
+		return n
+	for c in n.get_children():
+		var found := _find_skeleton(c)
+		if found != null:
+			return found
+	return null
+
+func _paint(body: Node3D) -> void:
+	# The imported outfits keep their painted atlas, but through the game's 1998 material
+	# so Rukia's face stays as soft and readable as the island around her.
+	_paint_walk(body)
+
+func _paint_walk(n: Node) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		if mi.mesh != null:
+			for i in mi.mesh.get_surface_count():
+				var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
+				if src != null and src.albedo_texture != null:
+					mi.set_surface_override_material(i, PS1.mat_textured(src.albedo_texture))
+	for c in n.get_children():
+		_paint_walk(c)
+
+func _current() -> Dictionary:
+	return outfits.get(outfit, {})
 
 func set_outfit(name: String) -> void:
 	if not outfits.has(name):
 		return
 	outfit = name
 	for k in outfits:
-		(outfits[k] as Node3D).visible = (k == name)
+		var rec: Dictionary = outfits[k]
+		(rec["body"] as Node3D).visible = (k == name)
+		var anim := rec["anim"] as AnimationPlayer
+		if anim != null:
+			anim.stop()
+	_state = ""
+	_play("idle", 0.0)
+
+func _play(clip: String, blend := 0.18) -> void:
+	var rec := _current()
+	var anim := rec.get("anim", null) as AnimationPlayer
+	if anim == null or not anim.has_animation(clip):
+		return
+	if _state == clip and anim.is_playing():
+		return
+	anim.play(clip, blend)
+	_state = clip
+
+func _face() -> Node:
+	return _current().get("face", null)
+
+func _set_mood(m: String) -> void:
+	if _mood == m:
+		return
+	_mood = m
+	var f := _face()
+	if f != null:
+		f.call("set_mood", m)
 
 func give_sword() -> void:
 	if sword != null:
@@ -234,17 +287,230 @@ func give_sword() -> void:
 	roll_pivot.add_child(s)
 	sword = s
 
-func _animate_outfit(delta: float, moving: bool, on_floor: bool) -> void:
-	if outfit_holder == null:
+# --- Emotes ---------------------------------------------------------------------
+
+func play_emote(id: String) -> bool:
+	if not EMOTES.has(id) or climbing or not is_on_floor():
+		return false
+	_sitting = false
+	_emote = id
+	_lock_t = 0.0
+	_set_mood("happy")
+	_play("emote_" + id, 0.15)
+	emoted.emit(id)
+	return true
+
+# --- Animation ------------------------------------------------------------------
+
+func _biped_clips() -> Dictionary:
+	var Z := Vector3.ZERO
+	return {
+		"idle": {"len": 2.6, "loop": true, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Z], [1.3, Vector3(0, -0.008, 0)], [2.6, Z]]},
+			{"bone": "chest", "rot": [[0.0, Z], [1.3, Vector3(1.6, 0, 0)], [2.6, Z]]},
+			{"bone": "head", "rot": [[0.0, Z], [0.9, Vector3(1.0, 5.0, 1.2)], [1.9, Vector3(-1.0, -4.0, -1.0)], [2.6, Z]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Z], [1.3, Vector3(2.0, 0, 2.0)], [2.6, Z]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Z], [1.3, Vector3(2.0, 0, -2.0)], [2.6, Z]]},
+		]},
+		"walk": {"len": 0.86, "loop": true, "tracks": [
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-24, 0, 0)], [0.43, Vector3(22, 0, 0)], [0.86, Vector3(-24, 0, 0)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(22, 0, 0)], [0.43, Vector3(-24, 0, 0)], [0.86, Vector3(22, 0, 0)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(6, 0, 0)], [0.22, Vector3(46, 0, 0)], [0.5, Vector3(8, 0, 0)], [0.86, Vector3(6, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(34, 0, 0)], [0.43, Vector3(6, 0, 0)], [0.68, Vector3(46, 0, 0)], [0.86, Vector3(34, 0, 0)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(18, 0, 3)], [0.43, Vector3(-18, 0, 3)], [0.86, Vector3(18, 0, 3)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-18, 0, -3)], [0.43, Vector3(18, 0, -3)], [0.86, Vector3(-18, 0, -3)]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3(-14, 0, 0)], [0.86, Vector3(-14, 0, 0)]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-14, 0, 0)], [0.86, Vector3(-14, 0, 0)]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.012, 0)], [0.215, Vector3(0, 0.022, 0)], [0.43, Vector3(0, -0.012, 0)], [0.645, Vector3(0, 0.022, 0)], [0.86, Vector3(0, -0.012, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(2, 6, 0)], [0.43, Vector3(2, -6, 0)], [0.86, Vector3(2, 6, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, -4, 0)], [0.43, Vector3(0, 4, 0)], [0.86, Vector3(0, -4, 0)]]},
+		]},
+		"run": {"len": 0.62, "loop": true, "tracks": [
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-42, 0, 0)], [0.31, Vector3(36, 0, 0)], [0.62, Vector3(-42, 0, 0)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(36, 0, 0)], [0.31, Vector3(-42, 0, 0)], [0.62, Vector3(36, 0, 0)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(20, 0, 0)], [0.16, Vector3(78, 0, 0)], [0.4, Vector3(18, 0, 0)], [0.62, Vector3(20, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(56, 0, 0)], [0.31, Vector3(20, 0, 0)], [0.47, Vector3(78, 0, 0)], [0.62, Vector3(56, 0, 0)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(38, 0, 6)], [0.31, Vector3(-34, 0, 6)], [0.62, Vector3(38, 0, 6)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-34, 0, -6)], [0.31, Vector3(38, 0, -6)], [0.62, Vector3(-34, 0, -6)]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3(-62, 0, 0)], [0.62, Vector3(-62, 0, 0)]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-62, 0, 0)], [0.62, Vector3(-62, 0, 0)]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.02, 0)], [0.155, Vector3(0, 0.045, 0)], [0.31, Vector3(0, -0.02, 0)], [0.465, Vector3(0, 0.045, 0)], [0.62, Vector3(0, -0.02, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(9, 8, 0)], [0.31, Vector3(9, -8, 0)], [0.62, Vector3(9, 8, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(-6, -5, 0)], [0.31, Vector3(-6, 5, 0)], [0.62, Vector3(-6, -5, 0)]]},
+		]},
+		"jump": {"len": 0.45, "loop": false, "tracks": [
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-34, 0, 0)], [0.3, Vector3(-14, 0, 0)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(-24, 0, 0)], [0.3, Vector3(-6, 0, 0)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(44, 0, 0)], [0.3, Vector3(18, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(36, 0, 0)], [0.3, Vector3(14, 0, 0)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(-96, 0, 22)], [0.3, Vector3(-60, 0, 26)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-96, 0, -22)], [0.3, Vector3(-60, 0, -26)]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3(-20, 0, 0)], [0.3, Vector3(-12, 0, 0)]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-20, 0, 0)], [0.3, Vector3(-12, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(6, 0, 0)], [0.3, Vector3(2, 0, 0)]]},
+		]},
+		"fall": {"len": 0.5, "loop": true, "tracks": [
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-16, 0, 6)], [0.5, Vector3(-8, 0, 8)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(6, 0, -8)], [0.5, Vector3(0, 0, -6)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(24, 0, 0)], [0.5, Vector3(16, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(30, 0, 0)], [0.5, Vector3(22, 0, 0)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(-30, 0, 62)], [0.5, Vector3(-20, 0, 70)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-30, 0, -62)], [0.5, Vector3(-20, 0, -70)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(-4, 0, 0)], [0.5, Vector3(-2, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(-8, 0, 0)], [0.5, Vector3(-4, 0, 0)]]},
+		]},
+		"land": {"len": 0.24, "loop": false, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.1, 0)], [0.24, Vector3(0, -0.02, 0)]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-26, 0, 4)], [0.24, Vector3(-4, 0, 2)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(-26, 0, -4)], [0.24, Vector3(-4, 0, -2)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(38, 0, 0)], [0.24, Vector3(8, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(38, 0, 0)], [0.24, Vector3(8, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(14, 0, 0)], [0.24, Vector3(1, 0, 0)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(-26, 0, 26)], [0.24, Vector3(0, 0, 2)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-26, 0, -26)], [0.24, Vector3(0, 0, -2)]]},
+		]},
+		"climb": {"len": 0.62, "loop": true, "tracks": [
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(-150, 0, 10)], [0.31, Vector3(-110, 0, 10)], [0.62, Vector3(-150, 0, 10)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-110, 0, -10)], [0.31, Vector3(-150, 0, -10)], [0.62, Vector3(-110, 0, -10)]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-40, 0, 0)], [0.31, Vector3(-10, 0, 0)], [0.62, Vector3(-40, 0, 0)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(-10, 0, 0)], [0.31, Vector3(-40, 0, 0)], [0.62, Vector3(-10, 0, 0)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(50, 0, 0)], [0.62, Vector3(50, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(30, 0, 0)], [0.62, Vector3(30, 0, 0)]]},
+		]},
+		"sit_down": {"len": 0.5, "loop": false, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(0, -0.2, -0.03)]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(-84, 0, 4)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(-84, 0, -4)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(86, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(86, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(6, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(-2, 0, 0)]]},
+		]},
+		"sit_idle": {"len": 3.2, "loop": true, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.2, -0.03)], [1.6, Vector3(0, -0.207, -0.03)], [3.2, Vector3(0, -0.2, -0.03)]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-84, 0, 4)]], },
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(-84, 0, -4)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(86, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(86, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(6, 0, 0)], [1.6, Vector3(8, 0, 0)], [3.2, Vector3(6, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(-2, 0, 0)], [1.0, Vector3(-4, 3, 0)], [2.2, Vector3(-1, -3, 0)], [3.2, Vector3(-2, 0, 0)]]},
+		]},
+		"stand_up": {"len": 0.36, "loop": false, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.2, -0.03)], [0.36, Vector3(0, 0, 0)]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-84, 0, 4)], [0.36, Vector3(-6, 0, 2)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(-84, 0, -4)], [0.36, Vector3(-6, 0, -2)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(86, 0, 0)], [0.36, Vector3(10, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(86, 0, 0)], [0.36, Vector3(10, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(6, 0, 0)], [0.36, Vector3(0, 0, 0)]]},
+		]},
+		"emote_wave": {"len": 1.6, "loop": false, "tracks": [
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-40, 0, -30)], [0.25, Vector3(-20, 0, -150)], [0.5, Vector3(-20, 0, -128)], [0.75, Vector3(-20, 0, -152)], [1.0, Vector3(-20, 0, -128)], [1.25, Vector3(-20, 0, -150)], [1.6, Vector3(-40, 0, -30)]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(0, 0, 0)], [0.3, Vector3(-6, 0, -24)], [1.2, Vector3(-6, 0, -18)], [1.6, Vector3(0, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, 0, 0)], [0.4, Vector3(-4, 0, 9)], [1.3, Vector3(-4, 0, 9)], [1.6, Vector3(0, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(0, 0, 0)], [0.4, Vector3(0, 0, 5)], [1.3, Vector3(0, 0, 5)], [1.6, Vector3(0, 0, 0)]]},
+		]},
+		"emote_dance": {"len": 2.4, "loop": true, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.03, 0)], [0.3, Vector3(0, 0.04, 0)], [0.6, Vector3(0, -0.03, 0)], [0.9, Vector3(0, 0.04, 0)], [1.2, Vector3(0, -0.03, 0)], [1.5, Vector3(0, 0.04, 0)], [1.8, Vector3(0, -0.03, 0)], [2.1, Vector3(0, 0.04, 0)], [2.4, Vector3(0, -0.03, 0)]]},
+			{"bone": "hips", "rot": [[0.0, Vector3(0, -12, -6)], [0.6, Vector3(0, 12, 6)], [1.2, Vector3(0, -12, -6)], [1.8, Vector3(0, 12, 6)], [2.4, Vector3(0, -12, -6)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(-40, 0, 130)], [0.6, Vector3(-150, 0, 30)], [1.2, Vector3(-40, 0, 130)], [1.8, Vector3(-150, 0, 30)], [2.4, Vector3(-40, 0, 130)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-150, 0, -30)], [0.6, Vector3(-40, 0, -130)], [1.2, Vector3(-150, 0, -30)], [1.8, Vector3(-40, 0, -130)], [2.4, Vector3(-150, 0, -30)]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3(-30, 0, 0)]], },
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-30, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, 10, 6)], [0.6, Vector3(0, -10, -6)], [1.2, Vector3(0, 10, 6)], [1.8, Vector3(0, -10, -6)], [2.4, Vector3(0, 10, 6)]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-14, 0, 6)], [0.6, Vector3(6, 0, 6)], [1.2, Vector3(-14, 0, 6)], [1.8, Vector3(6, 0, 6)], [2.4, Vector3(-14, 0, 6)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(6, 0, -6)], [0.6, Vector3(-14, 0, -6)], [1.2, Vector3(6, 0, -6)], [1.8, Vector3(-14, 0, -6)], [2.4, Vector3(6, 0, -6)]]},
+		]},
+		"emote_cheer": {"len": 1.2, "loop": false, "tracks": [
+			{"bone": "hips", "pos": [[0.0, Vector3.ZERO], [0.2, Vector3(0, 0.08, 0)], [0.5, Vector3(0, 0, 0)], [1.2, Vector3.ZERO]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(0, 0, 0)], [0.2, Vector3(-30, 0, 155)], [0.8, Vector3(-30, 0, 150)], [1.2, Vector3(0, 0, 0)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(0, 0, 0)], [0.2, Vector3(-30, 0, -155)], [0.8, Vector3(-30, 0, -150)], [1.2, Vector3(0, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, 0, 0)], [0.2, Vector3(-10, 0, 0)], [0.8, Vector3(-8, 0, 0)], [1.2, Vector3(0, 0, 0)]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(0, 0, 0)], [0.25, Vector3(-16, 0, 4)], [0.6, Vector3(0, 0, 0)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(0, 0, 0)], [0.25, Vector3(-16, 0, -4)], [0.6, Vector3(0, 0, 0)]]},
+		]},
+		"emote_heart": {"len": 1.6, "loop": false, "tracks": [
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(0, 0, 0)], [0.35, Vector3(-46, 0, 40)], [1.2, Vector3(-46, 0, 38)], [1.6, Vector3(0, 0, 0)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(0, 0, 0)], [0.35, Vector3(-46, 0, -40)], [1.2, Vector3(-46, 0, -38)], [1.6, Vector3(0, 0, 0)]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3(0, 0, 0)], [0.35, Vector3(-84, 0, -20)], [1.2, Vector3(-80, 0, -20)], [1.6, Vector3(0, 0, 0)]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(0, 0, 0)], [0.35, Vector3(-84, 0, 20)], [1.2, Vector3(-80, 0, 20)], [1.6, Vector3(0, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(0, 0, 0)], [0.4, Vector3(4, 0, 0)], [1.2, Vector3(4, 0, 0)], [1.6, Vector3(0, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, 0, 0)], [0.4, Vector3(-6, 0, 12)], [1.2, Vector3(-6, 0, 10)], [1.6, Vector3(0, 0, 0)]]},
+		]},
+	}
+
+func _animate(delta: float, moving: bool, on_floor: bool) -> void:
+	_lock_t = maxf(_lock_t - delta, 0.0)
+	var speed := Vector2(velocity.x, velocity.z).length()
+	if moving or not on_floor or climbing:
+		_idle_time = 0.0
+	else:
+		_idle_time += delta
+
+	var want := "idle"
+	if climbing:
+		want = "climb"
+	elif rolling:
+		want = "jump"
+	elif _emote != "":
+		want = "emote_" + _emote
+	elif not on_floor:
+		want = "jump" if velocity.y > 0.4 else "fall"
+	elif _lock_t > 0.0:
+		want = _state
+	elif _sitting:
+		want = "sit_idle"
+	elif moving:
+		want = "run" if speed > RUN_SPEED else "walk"
+	elif _idle_time > SIT_AFTER:
+		_sitting = true
+		_play("sit_down", 0.2)
+		_state = "sit_idle"
+		var anim := _current().get("anim", null) as AnimationPlayer
+		if anim != null:
+			anim.queue("sit_idle")
+		want = "sit_idle"
+
+	if _sitting and (moving or not on_floor or climbing or _emote != ""):
+		_sitting = false
+		_lock_t = 0.32
+		_play("stand_up", 0.12)
+		want = "stand_up"
+
+	if want == "idle":
+		_set_mood("sleepy" if _sitting else "neutral")
+	elif want == "jump":
+		_set_mood("surprised")
+	elif want == "fall":
+		_set_mood("surprised")
+	elif want.begins_with("emote_"):
+		_set_mood("happy")
+	elif want == "sit_idle":
+		_set_mood("sleepy")
+	else:
+		_set_mood("neutral")
+	_play(want)
+
+	if _emote != "":
+		var anim := _current().get("anim", null) as AnimationPlayer
+		if anim == null or not anim.is_playing():
+			_emote = ""
+		elif anim.current_animation != "emote_" + _emote:
+			_emote = ""
+
+func _roll() -> void:
+	if rolling:
 		return
-	outfit_t += delta * (9.0 if moving else 2.0)
-	var lean := -0.14 if moving else 0.0
-	if not on_floor:
-		lean = -0.22
-	outfit_holder.rotation.x = lerpf(outfit_holder.rotation.x, lean, clampf(8.0 * delta, 0.0, 1.0))
-	outfit_holder.rotation.z = sin(outfit_t) * (0.045 if moving else 0.012)
-	var bob := absf(sin(outfit_t)) * (0.055 if moving else 0.015)
-	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8 + bob
+	rolling = true
+	roll_pivot.rotation.x = 0.0
+	roll_pivot.scale = Vector3.ONE * 0.85
+	roll_tween = create_tween()
+	roll_tween.tween_property(roll_pivot, "rotation:x", -TAU, ROLL_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	roll_tween.tween_callback(_end_roll)
+
+func _end_roll() -> void:
+	roll_pivot.rotation.x = 0.0
+	roll_pivot.scale = Vector3.ONE
+	rolling = false
 
 func _limb(at: Vector3, color: Color, r: float, h: float, shoe: bool) -> Node3D:
 	var p := Node3D.new()
@@ -252,7 +518,7 @@ func _limb(at: Vector3, color: Color, r: float, h: float, shoe: bool) -> Node3D:
 	rig.add_child(p)
 	_part(p, _capsule(r, h), color, Vector3(0, -h * 0.45, 0))
 	if shoe:
-		_part(p, _box(0.22, 0.13, 0.32), HAIR, Vector3(0, -0.42, -0.04))
+		_part(p, _box(0.22, 0.13, 0.32), Color("2a2a2f"), Vector3(0, -0.42, -0.04))
 	return p
 
 func _build_shadow() -> void:
@@ -334,51 +600,6 @@ func _burst(p: CPUParticles3D, at: Vector3) -> void:
 	p.restart()
 	p.emitting = true
 
-# --- Animation ----------------------------------------------------------------
-
-func _animate(delta: float, moving: bool, on_floor: bool) -> void:
-	var k := clampf(delta * 14.0, 0.0, 1.0)
-	var arm_target := [0.0, 0.0]
-	var leg_target := [0.0, 0.0]
-	var bob := 0.0
-	if climbing:
-		arm_target = [2.6, 2.6]
-	elif rolling:
-		arm_target = [1.3, 1.3]    # tucked in
-		leg_target = [1.2, 1.2]
-	elif not on_floor:
-		arm_target = [0.9, 0.9]
-		leg_target = [0.4, -0.3]
-	elif moving:
-		walk_t += delta * 11.0
-		var sw := sin(walk_t) * 0.85
-		leg_target = [sw, -sw]
-		arm_target = [-sw * 0.8, sw * 0.8]
-		bob = absf(sin(walk_t)) * 0.06
-	else:
-		idle_t += delta * 2.0
-		bob = sin(idle_t) * 0.015
-	arm_l.rotation.x = lerpf(arm_l.rotation.x, arm_target[0], k)
-	arm_r.rotation.x = lerpf(arm_r.rotation.x, arm_target[1], k)
-	leg_l.rotation.x = lerpf(leg_l.rotation.x, leg_target[0], k)
-	leg_r.rotation.x = lerpf(leg_r.rotation.x, leg_target[1], k)
-	rig.position.y = lerpf(rig.position.y, -0.8 + bob, k)
-
-func _roll() -> void:
-	if rolling:
-		return
-	rolling = true
-	roll_pivot.rotation.x = 0.0
-	roll_pivot.scale = Vector3.ONE * 0.85
-	roll_tween = create_tween()
-	roll_tween.tween_property(roll_pivot, "rotation:x", -TAU, ROLL_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	roll_tween.tween_callback(_end_roll)
-
-func _end_roll() -> void:
-	roll_pivot.rotation.x = 0.0
-	roll_pivot.scale = Vector3.ONE
-	rolling = false
-
 # --- Control ------------------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -428,6 +649,8 @@ func _physics_process(delta: float) -> void:
 	if dir.length() > 1.0:
 		dir = dir.normalized()
 	var moving := dir.length() > 0.1
+	if moving and _emote != "":
+		_emote = ""
 	var fwd := -model.global_transform.basis.z
 
 	var on_floor := is_on_floor()
@@ -440,6 +663,10 @@ func _physics_process(delta: float) -> void:
 
 	# --- Jumping ---
 	if buffer_t > 0.0:
+		if _sitting:
+			_sitting = false
+			_lock_t = 0.3
+			_play("stand_up", 0.1)
 		if coyote_t > 0.0 and jumps_used == 0:
 			velocity.y = JUMP_VELOCITY
 			jumps_used = 1
@@ -496,6 +723,17 @@ func _physics_process(delta: float) -> void:
 	fx_run.emitting = now_on_floor and Vector2(velocity.x, velocity.z).length() > 2.0
 	_animate(delta, moving, now_on_floor)
 	_animate_outfit(delta, moving, now_on_floor)
+
+func _animate_outfit(delta: float, moving: bool, on_floor: bool) -> void:
+	# Only the shadow of the old whole-body lean survives: the rig now does the real work, but a
+	# tiny root tilt keeps her from looking bolted to the floor while the animation eases in.
+	if outfit_holder == null:
+		return
+	outfit_t += delta * (9.0 if moving else 2.0)
+	var lean := -0.03 if moving else 0.0
+	if not on_floor:
+		lean = -0.06
+	outfit_holder.rotation.x = lerpf(outfit_holder.rotation.x, lean, clampf(8.0 * delta, 0.0, 1.0))
 
 # --- Ledge climbing -------------------------------------------------------
 # Probes the real geometry with rays instead of snapping to an object's bounding box,

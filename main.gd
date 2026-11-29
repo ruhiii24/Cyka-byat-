@@ -124,6 +124,13 @@ func _ready() -> void:
 
 	player_node = player
 	cat_node = cat
+
+	var emote_bar: CanvasLayer = preload("res://emote_bar.gd").new()
+	add_child(emote_bar)
+	emote_bar.emote_pressed.connect(func(id: String) -> void:
+		player_node.call("play_emote", id))
+	player.emoted.connect(func(id: String) -> void:
+		cat.call("react", id))
 	_add_hud_and_cutscene()
 	_intro()
 

@@ -80,7 +80,10 @@ void light() {
 
 const _TEXTURED := """
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, specular_disabled;
+// cull_disabled matters: the imported Rukia outfits are made of thin, single-sided planes
+// (skirt pleats, frilled cuffs, hair cards). Culling their back faces makes whole pleats and
+// fingers disappear, which reads as torn cloth.
+render_mode blend_mix, depth_draw_opaque, cull_disabled, specular_disabled;
 
 // For models that already carry a painted texture (the imported cat). Same snap, flat facets
 // and light bands as _SOLID, but the albedo comes from the mesh's own UVs instead of world

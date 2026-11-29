@@ -1,0 +1,95 @@
+extends Node
+# --- Animation helpers ---------------------------------------------------------
+# Every rigged character builds its clips from this file instead of shipping a pile of
+# hand-authored animation resources. One thing matters when writing keys: each bone has its own
+# rest orientation, so a raw bone-local rotation means something different on a thigh than on an
+# arm. Clips here are written in *character space* instead - X is sideways, Y is up and Z is
+# forward - and converted to bone space on the way in, so "swing the leg forward" is the same
+# number for every limb, and a rig change (or a bone roll) never silently flips an animation.
+#
+# A clip spec looks like:
+#   {"len": 1.2, "loop": true, "tracks": [
+#       {"bone": "thigh.L", "rot": [[0.0, Vector3(0, 0, 0)], [0.3, Vector3(-30, 0, 0)]]},
+#       {"bone": "hips",    "pos": [[0.0, Vector3.ZERO], [0.3, Vector3(0, -0.04, 0)]]}]}
+# Positions are offsets from the bone's rest position, in bone space.
+
+static func local_rot(skel: Skeleton3D, bone: String, euler_deg: Vector3) -> Quaternion:
+	var idx := skel.find_bone(bone)
+	if idx < 0:
+		return Quaternion.IDENTITY
+	var rest := skel.get_bone_rest(idx).basis.orthonormalized()
+	var world := Basis.from_euler(euler_deg * (PI / 180.0))
+	return (rest.inverse() * world * rest).get_rotation_quaternion()
+
+static func local_quat(skel: Skeleton3D, bone: String, world: Quaternion) -> Quaternion:
+	var idx := skel.find_bone(bone)
+	if idx < 0:
+		return Quaternion.IDENTITY
+	var rest := skel.get_bone_rest(idx).basis.orthonormalized()
+	return (rest.inverse() * Basis(world) * rest).get_rotation_quaternion()
+
+static func clip(skel: Skeleton3D, skel_path: String, spec: Dictionary) -> Animation:
+	var a := Animation.new()
+	a.length = maxf(float(spec.get("len", 1.0)), 0.05)
+	a.loop_mode = Animation.LOOP_LINEAR if bool(spec.get("loop", true)) else Animation.LOOP_NONE
+	for t in spec.get("tracks", []):
+		var bone := String(t.get("bone", ""))
+		var idx := skel.find_bone(bone)
+		if idx < 0:
+			push_warning("clip: no bone '%s'" % bone)
+			continue
+		var base := "%s:%s" % [skel_path, bone]
+		if t.has("rot"):
+			var rt := a.add_track(Animation.TYPE_ROTATION_3D)
+			a.track_set_path(rt, NodePath(base))
+			a.track_set_interpolation_type(rt, Animation.INTERPOLATION_CUBIC)
+			for key in t["rot"]:
+				a.rotation_track_insert_key(rt, float(key[0]), local_rot(skel, bone, key[1]))
+		if t.has("pos"):
+			var pt := a.add_track(Animation.TYPE_POSITION_3D)
+			a.track_set_path(pt, NodePath(base))
+			a.track_set_interpolation_type(pt, Animation.INTERPOLATION_CUBIC)
+			# A bone pose sits on top of the rest transform, so a position track is an offset from
+			# the bone's rest origin - not the absolute position. (Adding the origin here doubled it
+			# and stretched every animated body part.)
+			for key in t["pos"]:
+				a.position_track_insert_key(pt, float(key[0]), key[1] as Vector3)
+	return a
+
+static func make_player(parent: Node, skel: Skeleton3D, clips: Dictionary) -> AnimationPlayer:
+	# Track paths are relative to the AnimationPlayer's own parent, so the player is parked next
+	# to the body and the skeleton path is measured from there.
+	var p := AnimationPlayer.new()
+	p.name = "Anim"
+	parent.add_child(p)
+	var lib := AnimationLibrary.new()
+	var skel_path := String(parent.get_path_to(skel))
+	for name in clips:
+		lib.add_animation(name, clip(skel, skel_path, clips[name]))
+	_neutralise_missing_tracks(lib, clips, skel, skel_path)
+	p.add_animation_library("", lib)
+	return p
+
+static func _neutralise_missing_tracks(lib: AnimationLibrary, clips: Dictionary, skel: Skeleton3D, skel_path: String) -> void:
+	# A clip only writes the bones it mentions; every other bone keeps whatever pose the previous
+	# clip left behind. That is how a run's bent elbows or a wave's raised arm used to survive into
+	# idle and splay the sleeves. Give every clip an explicit rest key for every animated bone.
+	var bones := {}
+	for name in clips:
+		for t in clips[name].get("tracks", []):
+			if t.has("rot"):
+				bones[String(t.get("bone", ""))] = true
+	for name in clips:
+		var a := lib.get_animation(name)
+		for bone in bones:
+			var path := NodePath("%s:%s" % [skel_path, String(bone)])
+			var found := false
+			for i in a.get_track_count():
+				if a.track_get_type(i) == Animation.TYPE_ROTATION_3D and a.track_get_path(i) == path:
+					found = true
+					break
+			if not found:
+				var rt := a.add_track(Animation.TYPE_ROTATION_3D)
+				a.track_set_path(rt, path)
+				a.track_set_interpolation_type(rt, Animation.INTERPOLATION_LINEAR)
+				a.rotation_track_insert_key(rt, 0.0, Quaternion.IDENTITY)
