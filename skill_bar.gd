@@ -2,14 +2,20 @@ extends CanvasLayer
 # Three skill buttons down the right edge, above the jump button. Drawn by hand and read from raw
 # touch events like touch_controls.gd, because emulated mouse from touch is switched off on mobile.
 # Keys 1 / 2 / 3 do the same thing on a keyboard.
+#
+# Everything is sized from the screen height, like the joystick and jump button. The old fixed pixel
+# offsets only fitted a 360-tall viewport: on a tablet the second and third buttons were drawn above
+# the top edge, which is why only SLASH could be pressed.
 
 signal skill_pressed(id: String)
 
 const IDS := ["slash", "tsukishiro", "hakuren"]
-const LABELS := {"slash": "SLASH", "tsukishiro": "TSUKISHIRO", "hakuren": "HAKUREN"}
+const LABELS := {"slash": "SLASH", "tsukishiro": "TSUKI", "hakuren": "HAKUREN"}
 const KEYS := {"slash": "1", "tsukishiro": "2", "hakuren": "3"}
-const RADIUS := 46.0
-const GAP := 104.0
+
+const SLOT_FRAC := 0.082        # button radius as a fraction of screen height
+const GAP_FRAC := 2.25          # spacing between buttons, in radii
+const BOTTOM_FRAC := 0.585      # where the lowest button sits, as a fraction of height
 
 var sword: Node = null
 var enabled := false
@@ -29,9 +35,16 @@ func _ready() -> void:
 func _size() -> Vector2:
 	return get_viewport().get_visible_rect().size
 
+func _radius() -> float:
+	return maxf(_size().y * SLOT_FRAC, 18.0)
+
 func _slot_pos(i: int) -> Vector2:
 	var s := _size()
-	return Vector2(s.x - 86.0, s.y - 300.0 - i * GAP)
+	var r := _radius()
+	# A column hugging the right edge, stacked upward from just above the jump button, so all three
+	# always fit whatever the screen shape is.
+	var bottom := s.y * BOTTOM_FRAC
+	return Vector2(s.x - r * 1.7, bottom - float(i) * r * GAP_FRAC)
 
 func _process(_delta: float) -> void:
 	if enabled:
@@ -43,7 +56,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			for i in IDS.size():
-				if event.position.distance_to(_slot_pos(i)) <= RADIUS * 1.4:
+				if event.position.distance_to(_slot_pos(i)) <= _radius() * 1.3:
 					_fingers[event.index] = i
 					skill_pressed.emit(IDS[i])
 					break
@@ -61,6 +74,7 @@ func _draw_ui() -> void:
 	if not enabled:
 		return
 	var font := ThemeDB.fallback_font
+	var r := _radius()
 	for i in IDS.size():
 		var id: String = IDS[i]
 		var p := _slot_pos(i)
@@ -71,11 +85,15 @@ func _draw_ui() -> void:
 			total = maxf(float(sword.get("totals").get(id, 1.0)), 0.01)
 		var busy := left > 0.0
 		var held := _fingers.values().has(i)
-		_canvas.draw_circle(p, RADIUS, Color(0.15, 0.2, 0.35, 0.42 if not busy else 0.24))
-		_canvas.draw_arc(p, RADIUS, 0.0, TAU, 40, Color(1, 1, 1, 0.7 if not busy else 0.28), 3.0)
+		_canvas.draw_circle(p, r, Color(0.15, 0.2, 0.35, 0.42 if not busy else 0.24))
+		_canvas.draw_arc(p, r, 0.0, TAU, 40, Color(1, 1, 1, 0.7 if not busy else 0.28), maxf(2.0, r * 0.07))
 		if busy:   # cooldown sweeps off clockwise
-			_canvas.draw_arc(p, RADIUS - 6.0, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - left / total), 40, Color(0.72, 0.88, 1.0, 0.95), 6.0)
-			_canvas.draw_string(font, p + Vector2(-RADIUS, 8), "%.1f" % left, HORIZONTAL_ALIGNMENT_CENTER, RADIUS * 2.0, 22, Color(1, 1, 1, 0.9))
+			_canvas.draw_arc(p, r - r * 0.14, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - left / total), 40,
+				Color(0.72, 0.88, 1.0, 0.95), maxf(3.0, r * 0.14))
+			_canvas.draw_string(font, p + Vector2(-r, r * 0.18), "%.1f" % left, HORIZONTAL_ALIGNMENT_CENTER,
+				r * 2.0, int(r * 0.75), Color(1, 1, 1, 0.9))
 		else:
-			_canvas.draw_string(font, p + Vector2(-RADIUS, -2), str(LABELS[id]), HORIZONTAL_ALIGNMENT_CENTER, RADIUS * 2.0, 13, Color(1, 1, 1, 0.95 if not held else 1.0))
-			_canvas.draw_string(font, p + Vector2(-RADIUS, 20), str(KEYS[id]), HORIZONTAL_ALIGNMENT_CENTER, RADIUS * 2.0, 16, Color(0.85, 0.92, 1.0, 0.7))
+			_canvas.draw_string(font, p + Vector2(-r, -r * 0.05), str(LABELS[id]), HORIZONTAL_ALIGNMENT_CENTER,
+				r * 2.0, int(r * 0.42), Color(1, 1, 1, 0.95 if not held else 1.0))
+			_canvas.draw_string(font, p + Vector2(-r, r * 0.5), str(KEYS[id]), HORIZONTAL_ALIGNMENT_CENTER,
+				r * 2.0, int(r * 0.5), Color(0.85, 0.92, 1.0, 0.7))

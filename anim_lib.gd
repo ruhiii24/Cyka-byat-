@@ -49,11 +49,13 @@ static func clip(skel: Skeleton3D, skel_path: String, spec: Dictionary) -> Anima
 			var pt := a.add_track(Animation.TYPE_POSITION_3D)
 			a.track_set_path(pt, NodePath(base))
 			a.track_set_interpolation_type(pt, Animation.INTERPOLATION_CUBIC)
-			# A bone pose sits on top of the rest transform, so a position track is an offset from
-			# the bone's rest origin - not the absolute position. (Adding the origin here doubled it
-			# and stretched every animated body part.)
+			# Clips say things like "drop the hips by 4 cm", but a bone's pose position is measured
+			# from its parent, so the rest position has to be added back. Without it a key of 0.045
+			# replaced the hips' real height, the body collapsed onto the floor and she walked with
+			# her legs buried in the ground.
+			var rest_origin := skel.get_bone_rest(idx).origin
 			for key in t["pos"]:
-				a.position_track_insert_key(pt, float(key[0]), key[1] as Vector3)
+				a.position_track_insert_key(pt, float(key[0]), rest_origin + (key[1] as Vector3))
 	return a
 
 static func make_player(parent: Node, skel: Skeleton3D, clips: Dictionary) -> AnimationPlayer:

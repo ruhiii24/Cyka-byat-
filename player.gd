@@ -205,14 +205,16 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	_paint(body)
 	record["skel"] = skel
 	record["anim"] = Anim.make_player(body, skel, _biped_clips())
-	if id == "school":
-		# The school skirt is a separate pleated shell, so a spring chain on its four hem bones
-		# swings it like cloth. The reaper's kimono is one solid column weighted across its whole
-		# height - simulating that would shear the robe, so it moves with the spine instead.
-		var cloth: Node = preload("res://cloth.gd").new()
-		cloth.setup(skel, [["skirt.F", "skirt.B", "skirt.L", "skirt.R"]])
-		body.add_child(cloth)
-		record["cloth"] = cloth
+	# Both outfits have four skirt hem bones, and the kimono adds two big sleeve bones. Each hem is a
+	# spring with gravity and leg collision (see cloth.gd) instead of the whole hem moving as one
+	# rigid piece.
+	var chains: Array = [["skirt.F", "skirt.B", "skirt.L", "skirt.R"]]
+	if skel.find_bone("sleeve.L") >= 0 and skel.find_bone("sleeve.R") >= 0:
+		chains.append({"bones": ["sleeve.L", "sleeve.R"], "legs": false})
+	var cloth: Node = preload("res://cloth.gd").new()
+	cloth.setup(skel, chains)
+	body.add_child(cloth)
+	record["cloth"] = cloth
 	var holder := BoneAttachment3D.new()
 	holder.bone_name = "head"
 	skel.add_child(holder)
