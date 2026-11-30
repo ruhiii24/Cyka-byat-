@@ -29,6 +29,17 @@ const HEAD_Y := 1.8
 const MAX_LEDGE_Y := 2.3
 const FALL_Y := -8.0
 
+# --- Parkour: wall run and wall slide ---
+const WALL_PROBE := 0.8        # how far ahead she looks for a wall
+const WALL_SLIDE_FALL := 2.4   # sliding down a wall is slow and controlled, not a free fall
+const WALL_STICK := 0.9        # push into the wall so she does not drift off it
+const WALL_RUN_TIME := 1.15    # how long her feet can keep her up before she starts to slide
+const WALL_RUN_SPEED := 6.4
+const WALL_RUN_GRAVITY := 5.0
+const WALL_JUMP_UP := 6.8
+const WALL_JUMP_OUT := 7.2
+const WALL_COOLDOWN := 0.22    # stops her re-grabbing the same wall right after a kick-off
+
 const SIT_AFTER := 8.0            # seconds of standing still before she sits down
 const RUN_SPEED := 4.2
 const EMOTES := ["wave", "dance", "cheer", "heart"]
@@ -47,6 +58,10 @@ var buffer_t := 0.0
 var touch_jump := false
 var knockback := Vector3.ZERO   # set by hollows when they shove her
 var knock_t := 0.0
+var wall_mode := ""             # "" | "run" | "slide"
+var wall_n := Vector3.ZERO      # outward normal of the wall she is on
+var wall_t := 0.0
+var wall_cd := 0.0
 
 # The two Rukia GLB outfits (school uniform at the start, reaper after the cat hands over the sword).
 const OUT_SCALE := 1.6
@@ -254,6 +269,7 @@ func set_outfit(name: String) -> void:
 			anim.stop()
 	_state = ""
 	_play("idle", 0.0)
+	_hold_sword()
 
 func _play(clip: String, blend := 0.18) -> void:
 	var rec := _current()
@@ -279,13 +295,54 @@ func _set_mood(m: String) -> void:
 func give_sword() -> void:
 	if sword != null:
 		return
-	var s: Node3D = preload("res://sword.gd").new()
-	s.position = Vector3(0.34, 0.06, 0.1)
-	s.rotation_degrees = Vector3(-18, 0, -22)
-	s.set("player", self)
-	s.set("enabled", true)
-	roll_pivot.add_child(s)
-	sword = s
+	sword = preload("res://sword.gd").new()
+	sword.set("player", self)
+	sword.set("enabled", true)
+	_hold_sword()
+
+func _hand_holder(rec: Dictionary) -> Node3D:
+	# A BoneAttachment3D rides on hand.R, so the katana inherits every wrist and elbow rotation the
+	# clips produce. Each outfit has its own skeleton, so each one gets its own holder.
+	if rec.get("hand", null) != null:
+		return rec["hand"] as Node3D
+	var skel := rec.get("skel", null) as Skeleton3D
+	if skel == null or skel.find_bone("hand.R") < 0:
+		return null
+	var hold := BoneAttachment3D.new()
+	hold.name = "HandHold"
+	hold.bone_name = "hand.R"
+	skel.add_child(hold)
+	rec["hand"] = hold
+	return hold
+
+func _hold_sword() -> void:
+	if sword == null:
+		return
+	var hold := _hand_holder(_current())
+	if hold == null or sword.get_parent() == hold:
+		return
+	if sword.get_parent() != null:
+		sword.get_parent().remove_child(sword)
+	hold.add_child(sword)
+	# The hand bone points down her fingers, so left alone the katana hangs through the floor. A
+	# quarter turn stands it up out of her fist, and a few degrees more keeps the blade clear of her
+	# hair. Every attack clip then swings it from there.
+	sword.transform = Transform3D(Basis.from_euler(Vector3(PI * 0.5, 0.0, -0.12)), Vector3.ZERO)
+
+func swing(id: String) -> void:
+	# sword.gd calls this when a skill fires. The body clip is an attack pose, and _lock_t stops the
+	# idle/walk logic cutting it off half way through.
+	var rec := _current()
+	var anim := rec.get("anim", null) as AnimationPlayer
+	var clip := "atk_" + id
+	if anim == null or not anim.has_animation(clip):
+		return
+	_sitting = false
+	_emote = ""
+	rolling = false
+	_state = clip
+	_lock_t = maxf(anim.get_animation(clip).length - 0.05, 0.12)
+	anim.play(clip, 0.06)
 
 # --- Emotes ---------------------------------------------------------------------
 
@@ -436,6 +493,65 @@ func _biped_clips() -> Dictionary:
 			{"bone": "chest", "rot": [[0.0, Vector3(0, 0, 0)], [0.4, Vector3(4, 0, 0)], [1.2, Vector3(4, 0, 0)], [1.6, Vector3(0, 0, 0)]]},
 			{"bone": "head", "rot": [[0.0, Vector3(0, 0, 0)], [0.4, Vector3(-6, 0, 12)], [1.2, Vector3(-6, 0, 10)], [1.6, Vector3(0, 0, 0)]]},
 		]},
+		"atk_slash": {"len": 0.42, "loop": false, "tracks": [
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-70, 0, -40)], [0.1, Vector3(-112, -25, -100)], [0.22, Vector3(10, 20, 30)], [0.34, Vector3(-22, 5, -12)], [0.42, Vector3(0, 0, 0)]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-50, 0, 0)], [0.1, Vector3(-80, 0, 0)], [0.22, Vector3(-10, 0, 0)], [0.42, Vector3(0, 0, 0)]]},
+			{"bone": "hand.R", "rot": [[0.0, Vector3(0, 0, -20)], [0.12, Vector3(0, 0, -42)], [0.24, Vector3(0, 0, 12)], [0.42, Vector3(0, 0, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(1, 0, 0)], [0.1, Vector3(-4, -18, 0)], [0.24, Vector3(6, 18, 0)], [0.42, Vector3(0, 0, 0)]]},
+			{"bone": "hips", "rot": [[0.0, Vector3.ZERO], [0.1, Vector3(0, -10, 0)], [0.24, Vector3(0, 10, 0)], [0.42, Vector3.ZERO]]},
+			{"bone": "head", "rot": [[0.0, Vector3.ZERO], [0.1, Vector3(-4, -8, 0)], [0.24, Vector3(2, 10, 0)], [0.42, Vector3.ZERO]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-6, 0, 0)], [0.42, Vector3(-6, 0, 0)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(6, 0, 0)], [0.42, Vector3(6, 0, 0)]]},
+		]},
+		"atk_tsukishiro": {"len": 0.8, "loop": false, "tracks": [
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-160, 0, -12)], [0.34, Vector3(-172, 0, -8)], [0.5, Vector3(32, 0, -6)], [0.66, Vector3(10, 0, 0)], [0.8, Vector3.ZERO]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-30, 0, 0)], [0.5, Vector3(0, 0, 0)], [0.8, Vector3.ZERO]]},
+			{"bone": "hand.R", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(0, 0, -18)], [0.5, Vector3(0, 0, 10)], [0.8, Vector3.ZERO]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-150, 0, 25)], [0.5, Vector3(18, 0, 15)], [0.8, Vector3.ZERO]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-40, 0, 0)], [0.5, Vector3(0, 0, 0)], [0.8, Vector3.ZERO]]},
+			{"bone": "chest", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(14, 0, 0)], [0.5, Vector3(-16, 0, 0)], [0.8, Vector3.ZERO]]},
+			{"bone": "hips", "pos": [[0.0, Vector3.ZERO], [0.2, Vector3(0, 0.03, 0)], [0.5, Vector3(0, -0.14, 0)], [0.8, Vector3.ZERO]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3.ZERO], [0.5, Vector3(-26, 0, 6)], [0.8, Vector3.ZERO]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3.ZERO], [0.5, Vector3(-26, 0, -6)], [0.8, Vector3.ZERO]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3.ZERO], [0.5, Vector3(44, 0, 0)], [0.8, Vector3.ZERO]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3.ZERO], [0.5, Vector3(44, 0, 0)], [0.8, Vector3.ZERO]]},
+			{"bone": "head", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-10, 0, 0)], [0.5, Vector3(10, 0, 0)], [0.8, Vector3.ZERO]]},
+		]},
+		"atk_hakuren": {"len": 0.95, "loop": false, "tracks": [
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-40, 0, -30)], [0.25, Vector3(-100, -30, -130)], [0.5, Vector3(-70, 40, -10)], [0.7, Vector3(-50, 50, 10)], [0.95, Vector3.ZERO]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-40, 0, 0)], [0.25, Vector3(-70, 0, 0)], [0.5, Vector3(-10, 0, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "hand.R", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(0, 0, -42)], [0.5, Vector3(0, 0, 20)], [0.95, Vector3.ZERO]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(-30, 0, 40)], [0.5, Vector3(-20, 0, 60)], [0.95, Vector3.ZERO]]},
+			{"bone": "chest", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(6, -26, 0)], [0.5, Vector3(10, 26, 0)], [0.7, Vector3(4, 10, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "hips", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(0, -16, 0)], [0.5, Vector3(0, 20, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "hips", "pos": [[0.0, Vector3.ZERO], [0.25, Vector3(0, -0.03, 0)], [0.5, Vector3(0, -0.06, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "head", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(-4, -14, 0)], [0.5, Vector3(0, 16, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3.ZERO], [0.3, Vector3(-34, 0, 4)], [0.6, Vector3(-10, 0, 2)], [0.95, Vector3.ZERO]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3.ZERO], [0.3, Vector3(30, 0, 0)], [0.6, Vector3(12, 0, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3.ZERO], [0.3, Vector3(16, 0, -4)], [0.6, Vector3(-6, 0, -2)], [0.95, Vector3.ZERO]]},
+		]},
+		"wall_run": {"len": 0.5, "loop": true, "tracks": [
+			{"bone": "chest", "rot": [[0.0, Vector3(6, 0, -14)], [0.25, Vector3(6, 0, -16)], [0.5, Vector3(6, 0, -14)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, 0, 10)], [0.5, Vector3(0, 0, 10)]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-40, 0, 6)], [0.25, Vector3(30, 0, 6)], [0.5, Vector3(-40, 0, 6)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(30, 0, -6)], [0.25, Vector3(-40, 0, -6)], [0.5, Vector3(30, 0, -6)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(24, 0, 0)], [0.13, Vector3(76, 0, 0)], [0.32, Vector3(18, 0, 0)], [0.5, Vector3(24, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(56, 0, 0)], [0.25, Vector3(24, 0, 0)], [0.38, Vector3(76, 0, 0)], [0.5, Vector3(56, 0, 0)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(-120, 0, 30)], [0.25, Vector3(-60, 0, 30)], [0.5, Vector3(-120, 0, 30)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(30, 0, -40)], [0.25, Vector3(-70, 0, -40)], [0.5, Vector3(30, 0, -40)]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.02, 0)], [0.25, Vector3(0, 0.02, 0)], [0.5, Vector3(0, -0.02, 0)]]},
+		]},
+		"wall_slide": {"len": 0.7, "loop": true, "tracks": [
+			{"bone": "chest", "rot": [[0.0, Vector3(10, 0, -14)], [0.35, Vector3(7, 0, -11)], [0.7, Vector3(10, 0, -14)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(-8, 0, 12)], [0.35, Vector3(-6, 0, 10)], [0.7, Vector3(-8, 0, 12)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(-150, 0, 34)], [0.35, Vector3(-140, 0, 30)], [0.7, Vector3(-150, 0, 34)]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3(-30, 0, 0)], [0.7, Vector3(-30, 0, 0)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-40, 0, -50)], [0.35, Vector3(-30, 0, -46)], [0.7, Vector3(-40, 0, -50)]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-26, 0, 8)], [0.7, Vector3(-26, 0, 8)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(-8, 0, -10)], [0.7, Vector3(-8, 0, -10)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(56, 0, 0)], [0.7, Vector3(56, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(30, 0, 0)], [0.7, Vector3(30, 0, 0)]]},
+		]},
 	}
 
 func _animate(delta: float, moving: bool, on_floor: bool) -> void:
@@ -449,8 +565,15 @@ func _animate(delta: float, moving: bool, on_floor: bool) -> void:
 	var want := "idle"
 	if climbing:
 		want = "climb"
+	elif wall_mode == "run":
+		want = "wall_run"
+	elif wall_mode == "slide":
+		want = "wall_slide"
 	elif rolling:
 		want = "jump"
+	elif _lock_t > 0.0 and _state.begins_with("atk_"):
+		# a sword swing keeps the arms even in mid air: attack poses outrank jump and fall
+		want = _state
 	elif _emote != "":
 		want = "emote_" + _emote
 	elif not on_floor:
@@ -661,7 +784,23 @@ func _physics_process(delta: float) -> void:
 	else:
 		coyote_t = maxf(coyote_t - delta, 0.0)
 
+	_wall_step(delta, dir, moving, on_floor)
+
 	# --- Jumping ---
+	if buffer_t > 0.0 and wall_mode != "":
+		# Kick off the wall: away from it and up, and she keeps one air jump.
+		var n := wall_n
+		velocity = n * WALL_JUMP_OUT + Vector3.UP * WALL_JUMP_UP
+		model.rotation.y = atan2(-n.x, -n.z)
+		jumps_used = 1
+		far_jump = true
+		buffer_t = 0.0
+		coyote_t = 0.0
+		wall_mode = ""
+		wall_t = 0.0
+		wall_cd = WALL_COOLDOWN
+		_burst(fx_djump, global_position + Vector3(0, 0.9, 0))
+		_play("jump", 0.06)
 	if buffer_t > 0.0:
 		if _sitting:
 			_sitting = false
@@ -692,19 +831,20 @@ func _physics_process(delta: float) -> void:
 			_burst(fx_djump, global_position + Vector3(0, 0.9, 0))
 
 	# --- Movement ---
-	if moving:
+	if moving and wall_mode == "":
 		var target := atan2(-dir.x, -dir.z)
 		model.rotation.y = lerp_angle(model.rotation.y, target, clampf(TURN_SPEED * delta, 0, 1))
-	var accel := GROUND_ACCEL if on_floor else (FAR_AIR_ACCEL if far_jump else AIR_ACCEL)
-	var hv := Vector2(velocity.x, velocity.z).move_toward(Vector2(dir.x, dir.z) * SPEED, accel * delta)
-	velocity.x = hv.x
-	velocity.z = hv.y
+	if wall_mode == "":
+		var accel := GROUND_ACCEL if on_floor else (FAR_AIR_ACCEL if far_jump else AIR_ACCEL)
+		var hv := Vector2(velocity.x, velocity.z).move_toward(Vector2(dir.x, dir.z) * SPEED, accel * delta)
+		velocity.x = hv.x
+		velocity.z = hv.y
 	if knock_t > 0.0:   # a Hollow shoved her: override the walk for a moment, then let go
 		knock_t -= delta
 		velocity.x = knockback.x
 		velocity.z = knockback.z
 		knockback = knockback.move_toward(Vector3.ZERO, 26.0 * delta)
-	if not on_floor:
+	if not on_floor and wall_mode == "":
 		velocity.y = maxf(velocity.y - GRAVITY * delta, -30.0)
 		if moving and _try_ledge():
 			_animate(delta, false, false)
@@ -717,6 +857,8 @@ func _physics_process(delta: float) -> void:
 
 	if now_on_floor and not was_on_floor:
 		_burst(fx_land, global_position + Vector3(0, 0.1, 0))
+		wall_mode = ""
+		wall_t = 0.0
 		if pre_vy < -ROLL_MIN_FALL_SPEED:
 			_roll()
 
@@ -733,7 +875,80 @@ func _animate_outfit(delta: float, moving: bool, on_floor: bool) -> void:
 	var lean := -0.03 if moving else 0.0
 	if not on_floor:
 		lean = -0.06
+	var roll := 0.0
+	if wall_mode != "" and wall_n != Vector3.ZERO:
+		# shoulders tip toward the wall she is holding on to
+		var side := -model.global_transform.basis.x.dot(wall_n)
+		roll = 0.3 * signf(side)
+	outfit_holder.rotation.z = lerpf(outfit_holder.rotation.z, roll, clampf(10.0 * delta, 0.0, 1.0))
 	outfit_holder.rotation.x = lerpf(outfit_holder.rotation.x, lean, clampf(8.0 * delta, 0.0, 1.0))
+
+# --- Wall run / wall slide --------------------------------------------------
+# Parkour reads best when the wall does the work: while she is airborne and pressing into a wall her
+# feet stick to it. Move along it and she runs (reduced gravity, capped time), stop pushing and it
+# becomes a slow slide, and a jump kicks her away from it with a fresh air jump.
+
+func _wall_normal(dir: Vector3) -> Vector3:
+	# Probe where she is heading plus a little to either side, so a wall she runs along at an angle
+	# is still found.
+	var o := global_position + Vector3(0, 1.0, 0)
+	var tries: Array[Vector3] = []
+	if dir.length() > 0.2:
+		tries.append(dir.normalized())
+	var flat := Vector3(velocity.x, 0, velocity.z)
+	if flat.length() > 0.4:
+		tries.append(flat.normalized())
+	if tries.is_empty():
+		tries.append(-model.global_transform.basis.z)
+	for d in tries:
+		for ang in [0.0, 0.55, -0.55]:
+			var dd := d.rotated(Vector3.UP, ang)
+			var hit := _ray(o, o + dd * WALL_PROBE)
+			if hit.is_empty():
+				continue
+			var n: Vector3 = hit.normal
+			if absf(n.y) < 0.4:
+				return n.normalized()
+	return Vector3.ZERO
+
+func _wall_step(delta: float, dir: Vector3, moving: bool, on_floor: bool) -> void:
+	wall_cd = maxf(wall_cd - delta, 0.0)
+	if on_floor or climbing or wall_cd > 0.0 or rolling:
+		wall_mode = ""
+		wall_t = 0.0
+		return
+	var n := _wall_normal(dir)
+	if n == Vector3.ZERO:
+		wall_mode = ""
+		wall_t = 0.0
+		return
+	var into := -dir.dot(n)
+	var carried := -Vector3(velocity.x, 0, velocity.z).normalized().dot(n)
+	# is_on_wall() is what makes running *along* a wall work: pressing sideways gives no "into"
+	# component at all, only the contact from the last move_and_slide.
+	if into < 0.2 and carried < 0.2 and not is_on_wall():
+		wall_mode = ""
+		wall_t = 0.0
+		return
+	wall_n = n
+	wall_t += delta
+	var tangent := n.cross(Vector3.UP).normalized()
+	var along := dir.dot(tangent)
+	if moving and absf(along) > 0.35 and wall_t < WALL_RUN_TIME and velocity.y > -7.0:
+		wall_mode = "run"
+		var goal := tangent * signf(along) * WALL_RUN_SPEED - n * WALL_STICK
+		velocity.x = lerpf(velocity.x, goal.x, clampf(10.0 * delta, 0.0, 1.0))
+		velocity.z = lerpf(velocity.z, goal.z, clampf(10.0 * delta, 0.0, 1.0))
+		velocity.y = maxf(velocity.y - WALL_RUN_GRAVITY * delta, -1.2)
+		var face := tangent * signf(along)
+		model.rotation.y = lerp_angle(model.rotation.y, atan2(-face.x, -face.z), clampf(12.0 * delta, 0.0, 1.0))
+	else:
+		wall_mode = "slide"
+		velocity.x = lerpf(velocity.x, -n.x * WALL_STICK, clampf(8.0 * delta, 0.0, 1.0))
+		velocity.z = lerpf(velocity.z, -n.z * WALL_STICK, clampf(8.0 * delta, 0.0, 1.0))
+		velocity.y = maxf(velocity.y - GRAVITY * 0.35 * delta, -WALL_SLIDE_FALL)
+		if moving:
+			model.rotation.y = lerp_angle(model.rotation.y, atan2(n.x, n.z), clampf(6.0 * delta, 0.0, 1.0))
 
 # --- Ledge climbing -------------------------------------------------------
 # Probes the real geometry with rays instead of snapping to an object's bounding box,

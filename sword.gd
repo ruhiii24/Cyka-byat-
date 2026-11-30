@@ -5,11 +5,11 @@ extends Node3D
 #   hakuren     - Second Dance: a wave of ice spikes tears forward in a line
 # The sword only starts working once the cat hands it over (enabled = true).
 
-const BLADE := Color("eef4ff")
+const BLADE_SCENE := preload("res://sode_no_shirayuki_-_bleachrukiakuchiki.glb")
+const SWORD_SCALE := 0.17        # the export is ~7 units long; this makes the blade a real katana
+const GRIP_Y := 6.35             # where the fist closes on the model, in the model's own units
 const EDGE := Color("ffffff")
 const FROST := Color("cfe4ff")
-const HILT := Color("f6f2e8")
-const GRIP := Color("e2ded1")
 
 const SKILLS := {
 	"slash": {"cd": 0.55, "dmg": 1, "range": 2.6},
@@ -22,7 +22,8 @@ var player: Node3D = null
 var blade: Node3D = null
 var remaining := {"slash": 0.0, "tsukishiro": 0.0, "hakuren": 0.0}
 var totals := {"slash": 0.55, "tsukishiro": 5.0, "hakuren": 8.0}
-var swing_t := 0.0
+
+const PS1 := preload("res://ps1.gd")
 
 func _ready() -> void:
 	_build_blade()
@@ -30,78 +31,74 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	for id in remaining:
 		remaining[id] = maxf(remaining[id] - delta, 0.0)
-	swing_t = maxf(swing_t - delta, 0.0)
-	if blade != null:
-		var want := -2.58 + sin(swing_t * 22.0) * swing_t * 2.2
-		blade.rotation.x = lerpf(blade.rotation.x, want, clampf(14.0 * delta, 0.0, 1.0))
 
 # --- The katana itself --------------------------------------------------------
-
-const PS1 := preload("res://ps1.gd")
-
-func _mat(c: Color) -> ShaderMaterial:
-	return PS1.mat(c)
 
 func _frost_mat(c: Color) -> ShaderMaterial:
 	return PS1.glow(c, 0.6)
 
-func _part(parent: Node3D, mesh: Mesh, color: Color, pos: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = _mat(color)
-	mi.position = pos
-	mi.rotation_degrees = rot
-	parent.add_child(mi)
-	return mi
+func _fx_mat(c: Color, a := 0.8) -> StandardMaterial3D:
+	# The PS1 shaders are opaque on purpose, so the fading shapes (slash arc, frost ring) use a
+	# plain unshaded material instead; a shader material cannot be given an alpha value at runtime.
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.albedo_color = Color(c.r, c.g, c.b, a)
+	return m
 
 func _build_blade() -> void:
+	# The user's Sode no Shirayuki export: a white katana with a long ribbon spiralling around it.
+	# In the file the blade points down and the grip is the top third, so this turns it blade-up,
+	# scales it to a real katana and parks the grip on the origin - that origin is then parented to
+	# her right hand bone, which is why the sword follows every swing of her arm.
 	blade = Node3D.new()
 	blade.name = "Blade"
 	add_child(blade)
+	var model: Node3D = BLADE_SCENE.instantiate()
+	blade.add_child(model)
+	blade.scale = Vector3.ONE * SWORD_SCALE
+	blade.rotation.x = PI
+	blade.position.y = GRIP_Y * SWORD_SCALE
+	_paint(model)
 
-	var steel := BoxMesh.new()
-	steel.size = Vector3(0.055, 0.92, 0.016)
-	_part(blade, steel, BLADE, Vector3(0, 0.52, 0))
+func _paint(n: Node) -> void:
+	# Same 1998 material pass the outfits get, so the blade reads as painted PS1 geometry rather
+	# than a glossy modern render dropped into the island.
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		if mi.mesh != null:
+			for i in mi.mesh.get_surface_count():
+				var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
+				if src != null and src.albedo_texture != null:
+					mi.set_surface_override_material(i, PS1.mat_textured(src.albedo_texture))
+	for c in n.get_children():
+		_paint(c)
 
-	var edge := BoxMesh.new()
-	edge.size = Vector3(0.014, 0.92, 0.02)
-	_part(blade, edge, EDGE, Vector3(0.034, 0.52, 0))
-
-	var tip := CylinderMesh.new()
-	tip.top_radius = 0.0
-	tip.bottom_radius = 0.042
-	tip.height = 0.16
-	tip.radial_segments = 4
-	tip.rings = 1
-	var t := _part(blade, tip, EDGE, Vector3(0, 1.05, 0))
-	t.rotation.z = PI   # point the tip up the blade
-
-	var guard := CylinderMesh.new()
-	guard.top_radius = 0.085
-	guard.bottom_radius = 0.085
-	guard.height = 0.022
-	guard.radial_segments = 12
-	_part(blade, guard, HILT, Vector3(0, 0.05, 0))
-
-	var grip := CylinderMesh.new()
-	grip.top_radius = 0.032
-	grip.bottom_radius = 0.03
-	grip.height = 0.3
-	grip.radial_segments = 8
-	_part(blade, grip, GRIP, Vector3(0, -0.12, 0))
-
-	for i in 4:   # the little white wrap knots on the hilt
-		var ring := CylinderMesh.new()
-		ring.top_radius = 0.036
-		ring.bottom_radius = 0.036
-		ring.height = 0.018
-		ring.radial_segments = 8
-		_part(blade, ring, HILT, Vector3(0, -0.02 - i * 0.065, 0))
-
-	var pommel := SphereMesh.new()
-	pommel.radial_segments = 8
-	pommel.rings = 4
-	_part(blade, pommel, HILT, Vector3(0, -0.29, 0))
+# A quick white arc in front of her, so every skill reads as a sword move even when nothing is in
+# range of the damage check.
+func _swish(radius: float, tilt: float) -> void:
+	if player == null:
+		return
+	var mi := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = radius * 0.84
+	torus.outer_radius = radius
+	torus.rings = 20
+	torus.ring_segments = 5
+	mi.mesh = torus
+	var mat := _fx_mat(EDGE, 0.8)
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var fwd := _facing()
+	var host := player.get_parent()
+	host.add_child(mi)
+	mi.global_transform = Transform3D(Basis.from_euler(Vector3(0.0, atan2(fwd.x, fwd.z), tilt)),
+		player.global_position + Vector3(0, 1.05, 0) + fwd * 0.8)
+	var tw := mi.create_tween()
+	tw.tween_property(mi, "scale", Vector3(1.35, 1.35, 1.35), 0.2)
+	tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.2)
+	tw.tween_callback(mi.queue_free)
 
 # --- Skills -------------------------------------------------------------------
 
@@ -111,7 +108,7 @@ func try_skill(id: String) -> bool:
 	if remaining[id] > 0.0:
 		return false
 	remaining[id] = SKILLS[id]["cd"]
-	swing_t = 0.36
+	player.call("swing", id)
 	if id == "slash":
 		_do_slash()
 	elif id == "tsukishiro":
@@ -135,6 +132,7 @@ func _facing() -> Vector3:
 	return fwd.normalized()
 
 func _do_slash() -> void:
+	_swish(1.7, 0.6)
 	var origin := player.global_position + Vector3(0, 0.9, 0)
 	var fwd := _facing()
 	for h in _hollows():
@@ -144,6 +142,7 @@ func _do_slash() -> void:
 			h.call("hurt", int(SKILLS["slash"]["dmg"]))
 
 func _do_tsukishiro() -> void:
+	_swish(2.4, 0.0)
 	var origin := player.global_position
 	var ring := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
@@ -152,17 +151,15 @@ func _do_tsukishiro() -> void:
 	cm.height = 0.08
 	cm.radial_segments = 24
 	ring.mesh = cm
-	var mat := _frost_mat(FROST)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color.a = 0.55
+	var mat := _fx_mat(FROST, 0.55)
 	ring.material_override = mat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.position = origin + Vector3(0, 0.12, 0)
 	ring.scale = Vector3(0.15, 1, 0.15)
-	get_parent().add_child(ring)
+	player.get_parent().add_child(ring)
+	ring.global_position = origin + Vector3(0, 0.12, 0)
 	var tw := ring.create_tween()
 	tw.tween_property(ring, "scale", Vector3(1, 1, 1), 0.28)
-	tw.parallel().tween_property(ring, "position:y", 0.6, 0.5)
+	tw.parallel().tween_property(ring, "global_position:y", origin.y + 0.6, 0.5)
 	tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.5)
 	tw.tween_callback(ring.queue_free)
 
@@ -175,6 +172,7 @@ func _do_tsukishiro() -> void:
 				h.call("freeze", 1.8)
 
 func _do_hakuren() -> void:
+	_swish(2.9, -0.9)
 	var origin := player.global_position
 	var fwd := _facing()
 	var reach := float(SKILLS["hakuren"]["reach"])
@@ -198,11 +196,12 @@ func _do_hakuren() -> void:
 		spike.mesh = cm
 		spike.material_override = _frost_mat(EDGE)
 		spike.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		spike.position = p + Vector3(0, -0.6, 0)
 		spike.rotation.z = randf_range(-0.2, 0.2)
-		get_parent().add_child(spike)
+		player.get_parent().add_child(spike)
+		spike.global_position = p + Vector3(0, -0.6, 0)
+		var base_y := spike.global_position.y
 		var tw := spike.create_tween()
 		tw.tween_interval(i * 0.03)
-		tw.tween_property(spike, "position:y", 0.7, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		tw.tween_property(spike, "position:y", -1.0, 0.35).set_delay(0.35)
+		tw.tween_property(spike, "global_position:y", base_y + 1.3, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(spike, "global_position:y", base_y - 0.4, 0.35).set_delay(0.35)
 		tw.tween_callback(spike.queue_free)
