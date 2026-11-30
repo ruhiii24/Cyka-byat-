@@ -14,19 +14,39 @@ extends Node
 # Positions are offsets from the bone's rest position, in bone space.
 
 static func local_rot(skel: Skeleton3D, bone: String, euler_deg: Vector3) -> Quaternion:
-	var idx := skel.find_bone(bone)
-	if idx < 0:
-		return Quaternion.IDENTITY
-	var rest := skel.get_bone_rest(idx).basis.orthonormalized()
-	var world := Basis.from_euler(euler_deg * (PI / 180.0))
-	return (rest.inverse() * world * rest).get_rotation_quaternion()
+	return local_basis(skel, bone, Basis.from_euler(euler_deg * (PI / 180.0)))
 
 static func local_quat(skel: Skeleton3D, bone: String, world: Quaternion) -> Quaternion:
+	return local_basis(skel, bone, Basis(world))
+
+static func rest_quat(skel: Skeleton3D, bone: String) -> Quaternion:
+	# The rotation that means "this bone stays in its rest pose". A rotation track replaces the bone's
+	# rest rotation instead of adding to it, so this is the rest basis, *not* identity: several bones
+	# in these rigs are modelled upside down (the thighs sit at 180 degrees), and an identity key
+	# snapped them into a flip.
+	var idx := skel.find_bone(bone)
+	if idx < 0:
+		return Quaternion.IDENTITY
+	return skel.get_bone_rest(idx).basis.orthonormalized().get_rotation_quaternion()
+
+static func local_basis(skel: Skeleton3D, bone: String, world: Basis) -> Quaternion:
+	# Turn a rotation expressed in character space (X sideways, Y up, Z forward) into the value a
+	# rotation track has to hold for that bone.
+	#
+	# A rotation track *replaces* the bone's rest rotation rather than adding to it, so the result has
+	# to keep the bone's own rest rotation, and to put the character-space turn in the right place the
+	# parent chain's rest orientation has to be divided out first. Both parts were missing before: a
+	# clip saying "thigh: no change" wrote identity, which erased the thigh's 180 degree rest flip and
+	# folded her legs up over her hips.
 	var idx := skel.find_bone(bone)
 	if idx < 0:
 		return Quaternion.IDENTITY
 	var rest := skel.get_bone_rest(idx).basis.orthonormalized()
-	return (rest.inverse() * Basis(world) * rest).get_rotation_quaternion()
+	var parent := skel.get_bone_parent(idx)
+	var above := Basis.IDENTITY
+	if parent >= 0:
+		above = skel.get_bone_global_rest(parent).basis.orthonormalized()
+	return (above.inverse() * world * above * rest).get_rotation_quaternion()
 
 static func clip(skel: Skeleton3D, skel_path: String, spec: Dictionary) -> Animation:
 	var a := Animation.new()
@@ -94,4 +114,4 @@ static func _neutralise_missing_tracks(lib: AnimationLibrary, clips: Dictionary,
 				var rt := a.add_track(Animation.TYPE_ROTATION_3D)
 				a.track_set_path(rt, path)
 				a.track_set_interpolation_type(rt, Animation.INTERPOLATION_LINEAR)
-				a.rotation_track_insert_key(rt, 0.0, Quaternion.IDENTITY)
+				a.rotation_track_insert_key(rt, 0.0, rest_quat(skel, String(bone)))
