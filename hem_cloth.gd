@@ -1,7 +1,7 @@
 extends Node3D
 # Hem cloth for Rukia's kimono skirt: a separate skinned mesh hung on its own spring
-# skeleton, so the hem swings without deforming the body mesh (which is what happened
-# when we rotated the skirt bones in place).
+# skeleton, attached to the hips bone, so the skirt swings without deforming the body
+# mesh (which is what happened when we rotated the skirt bones in place).
 
 const SKIRT_BONES := [19, 23, 24, 25]   # skirt.L/R/F/B in the reaper skeleton
 const SEGMENTS := 4                      # pivot rings from waist to hem
@@ -22,10 +22,9 @@ var _last_origin := Vector3.ZERO
 var _travel := Vector3.ZERO
 var _phase := 0.0
 var _started := false
-var _body_mesh: MeshInstance3D = null
 var _cloth_mesh: MeshInstance3D = null
 
-func build(model: Node3D, material: Material) -> void:
+func build(model: Node3D, material: Material, body_skel: Skeleton3D) -> void:
 	var mi := _find_mesh(model)
 	if mi == null or mi.mesh == null or mi.mesh.get_surface_count() < 1:
 		return
@@ -39,18 +38,30 @@ func build(model: Node3D, material: Material) -> void:
 		idx = PackedInt32Array()
 		for i in V.size():
 			idx.append(i)
-	# Determine which vertices are skirt (weighted to SKIRT_BONES)
 	var is_skirt := _pick_skirt(arr, V)
-	# Split into body (rigid) and skirt (cloth)
-	var space := Node3D.new()
-	space.name = "HemRig"
-	model.add_child(space)
-	space.transform = Transform3D.IDENTITY
-	# Keep the original mesh (animated) and add a separate cloth mesh on top.
-	# The cloth mesh is slightly scaled up to avoid z-fighting with the original.
-	_skinned_mesh(space, arr, V, idx, is_skirt, material, T)
-	if _cloth_mesh != null:
-		_cloth_mesh.scale = Vector3.ONE * 1.005
+	# Find hips bone transform to convert vertices to hips space
+	var hips_offset := Vector3(0.0, 0.0, 0.0)
+	if body_skel != null:
+		var hips_idx := body_skel.find_bone("hips")
+		if hips_idx >= 0:
+			# Walk up the bone hierarchy to get the global hips position
+			var pos := Vector3.ZERO
+			var cur := hips_idx
+			while cur >= 0:
+				var rest := body_skel.get_bone_rest(cur)
+				pos = rest.basis * pos + rest.origin
+				cur = body_skel.get_bone_parent(cur)
+			hips_offset = pos
+	# Attach to hips bone via BoneAttachment3D
+	var holder: Node = self
+	if body_skel != null:
+		var hips_idx := body_skel.find_bone("hips")
+		if hips_idx >= 0:
+			var ba := BoneAttachment3D.new()
+			ba.bone_name = "hips"
+			body_skel.add_child(ba)
+			holder = ba
+	_skinned_mesh(holder, arr, V, idx, is_skirt, material, T, hips_offset)
 
 func _to_root(n: Node, root: Node) -> Transform3D:
 	var t := Transform3D.IDENTITY
@@ -95,36 +106,8 @@ func _pick_skirt(arr: Array, V: PackedVector3Array) -> Dictionary:
 		out[vi] = is_s
 	return out
 
-func _rigid_mesh(space: Node3D, arr: Array, V: PackedVector3Array, idx: PackedInt32Array, is_skirt: Dictionary, material: Material, T: Transform3D) -> void:
-	var verts := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var tangents := PackedFloat32Array()
-	var uvs := PackedVector2Array()
-	var indices := PackedInt32Array()
-	var remap := {}
-	for t in range(0, idx.size(), 3):
-		if is_skirt.get(idx[t], false):
-			continue
-		for q in 3:
-			var vi := idx[t + q]
-			if remap.has(vi):
-				indices.append(remap[vi])
-				continue
-			remap[vi] = verts.size()
-			indices.append(verts.size())
-			verts.append(V[vi])
-			normals.append(_normal(arr, vi, T))
-			tangents.append_array(_tangent(arr, vi, T))
-			uvs.append(_uv(arr, vi))
-	if verts.is_empty():
-		return
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays(verts, normals, tangents, uvs, indices))
-	_body_mesh = _attach(space, m, material)
-
-func _skinned_mesh(space: Node3D, arr: Array, V: PackedVector3Array, idx: PackedInt32Array, is_skirt: Dictionary, material: Material, T: Transform3D) -> void:
+func _skinned_mesh(holder: Node, arr: Array, V: PackedVector3Array, idx: PackedInt32Array, is_skirt: Dictionary, material: Material, T: Transform3D, hips_offset: Vector3) -> void:
 	var silk := []
-	var y0 := 0.0
 	var low := INF
 	var high := -INF
 	for i in V.size():
@@ -135,12 +118,14 @@ func _skinned_mesh(space: Node3D, arr: Array, V: PackedVector3Array, idx: Packed
 		high = maxf(high, V[i].y)
 	if silk.is_empty():
 		return
-	y0 = (low + high) * 0.5
-	# Create pivots along the vertical axis
 	var pivots := PackedVector3Array()
-	pivots.append(Vector3(0.0, high, 0.0))   # waist (top, pinned)
+	pivots.append(Vector3(0.0, high - hips_offset.y, 0.0))   # waist (top, pinned)
 	for s in range(1, SEGMENTS + 1):
-		pivots.append(Vector3(0.0, lerpf(high, low, float(s) / float(SEGMENTS)), 0.0))
+		pivots.append(Vector3(0.0, lerpf(high, low, float(s) / float(SEGMENTS)) - hips_offset.y, 0.0))
+	var space := Node3D.new()
+	space.name = "HemRig"
+	holder.add_child(space)
+	space.transform = Transform3D.IDENTITY
 	_skel = Skeleton3D.new()
 	_skel.name = "HemSkeleton"
 	space.add_child(_skel)
@@ -181,7 +166,7 @@ func _skinned_mesh(space: Node3D, arr: Array, V: PackedVector3Array, idx: Packed
 				continue
 			remap[vi] = verts.size()
 			indices.append(verts.size())
-			verts.append(V[vi])
+			verts.append(V[vi] - hips_offset)
 			normals.append(_normal(arr, vi, T))
 			tangents.append_array(_tangent(arr, vi, T))
 			uvs.append(_uv(arr, vi))
@@ -201,7 +186,12 @@ func _skinned_mesh(space: Node3D, arr: Array, V: PackedVector3Array, idx: Packed
 	arrays[Mesh.ARRAY_WEIGHTS] = weights
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	_cloth_mesh = _attach(space, m, material)
+	_cloth_mesh = MeshInstance3D.new()
+	_cloth_mesh.mesh = m
+	if material != null:
+		_cloth_mesh.material_override = material
+	_cloth_mesh.scale = Vector3.ONE * 1.005
+	space.add_child(_cloth_mesh)
 	_cloth_mesh.skin = skin
 	_cloth_mesh.skeleton = _cloth_mesh.get_path_to(_skel)
 
@@ -215,14 +205,6 @@ func _arrays(verts: PackedVector3Array, normals: PackedVector3Array, tangents: P
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
 	return arrays
-
-func _attach(space: Node3D, m: ArrayMesh, material: Material) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = m
-	if material != null:
-		mi.material_override = material
-	space.add_child(mi)
-	return mi
 
 func _normal(arr: Array, i: int, T: Transform3D) -> Vector3:
 	if arr[Mesh.ARRAY_NORMAL] == null:
@@ -247,7 +229,7 @@ func _process(delta: float) -> void:
 	_bend(delta)
 
 func _bend(delta: float) -> void:
-	var origin := global_position
+	var origin := _cloth_mesh.global_position if _cloth_mesh != null else global_position
 	_phase += delta * 3.1
 	if not _started:
 		_started = true
@@ -256,7 +238,7 @@ func _bend(delta: float) -> void:
 	var step := (origin - _last_origin) / delta
 	_last_origin = origin
 	var speed := step.length()
-	var inv := global_transform.basis.inverse()
+	var inv := (_cloth_mesh.global_transform.basis if _cloth_mesh != null else global_transform.basis).inverse()
 	var travel := Vector3.ZERO
 	if speed > 0.05:
 		travel = (inv * step).normalized()
