@@ -331,8 +331,8 @@ func _hold_sword() -> void:
 	# and shot the blade backwards through her hips. Half a turn about the hand's X puts the blade
 	# straight up out of the fist with the handle hanging below it, and a little more leans it back
 	# off her hair. Every attack clip then swings it from there.
-	var upright := Basis(Vector3.RIGHT, PI + 0.26)
-	sword.transform = Transform3D(upright * Basis(Vector3.UP, -0.18), Vector3.ZERO)
+	var upright := Basis(Vector3.RIGHT, PI + 0.15)
+	sword.transform = Transform3D(upright * Basis(Vector3.UP, -0.12), Vector3.ZERO)
 
 func swing(id: String) -> void:
 	# sword.gd calls this when a skill fires. The body clip is an attack pose, and _lock_t stops the

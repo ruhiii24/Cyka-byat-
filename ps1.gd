@@ -41,7 +41,7 @@ const TEX_SIZE := 16          # 16x16 is plenty: PS1 textures were this small
 # step to read as a 3D body, too little to glow or to flatten her into a decal.
 const CHAR_BANDS := 3.0       # soft toon steps on the body
 const CHAR_FILL := 0.10       # unlit share of her own colour
-const CHAR_RIM := 0.30        # edge light strength
+const CHAR_RIM := 0.05        # edge light (only a hint: a strong rim read as a blue aura)
 const CHAR_BAND_MIX := 0.50   # how much of the toon step survives against the smooth gradient
 const CHAR_WRAP := 0.20       # share of the sun that reaches the shadow side
 const CHAR_SUN_GAIN := 1.8    # how much harder she catches the sun than the terrain
@@ -188,7 +188,7 @@ void fragment() {
 	// skin and the sash readable when she stands with her back to the sun.
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float edge = pow(1.0 - ndv, 3.0);
-	EMISSION = c * fill + vec3(0.46, 0.56, 0.74) * edge * rim;
+	EMISSION = c * fill + vec3(0.30, 0.30, 0.30) * edge * rim;
 	ROUGHNESS = 1.0;
 }
 

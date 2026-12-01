@@ -11,12 +11,12 @@ extends Node
 # Neighbouring pleats are pulled back towards the chain's average swing (SHARE), because letting
 # every pleat move independently turns a pleated skirt into a saw blade.
 
-const MAX_ANGLE := 0.30          # ~17 degrees; beyond that cloth turns inside out
-const SPRING := 30.0             # pull back to rest
-const DAMPING := 0.86            # velocity kept per 60 Hz step
-const INERTIA := 1.5             # body speed -> swing, in radians per metre/second
-const TURN_PULL := 0.55
-const GRAVITY_PULL := 2.4
+const MAX_ANGLE := 0.15          # ~8.6 degrees; kept small so the hem cannot fold or sprout wings
+const SPRING := 20.0             # pull back to rest
+const DAMPING := 0.90            # velocity kept per 60 Hz step
+const INERTIA := 0.8             # body speed -> swing, in radians per metre/second
+const TURN_PULL := 0.30
+const GRAVITY_PULL := 1.2
 const SHARE := 0.45              # how much of a bone's own swing survives the pleat smoothing
 const TIP := 0.17                # how far down a hem bone the cloth surface is checked
 const LEG_CLEAR := 0.085         # clearance kept from the leg bones

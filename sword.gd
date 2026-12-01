@@ -81,7 +81,7 @@ func _paint(n: Node) -> Material:
 			for i in mi.mesh.get_surface_count():
 				var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
 				if src != null and src.albedo_texture != null:
-					var m := PS1.mat_textured(src.albedo_texture)
+					var m := PS1.char_mat(src.albedo_texture)
 					mi.set_surface_override_material(i, m)
 					made = m
 	for c in n.get_children():

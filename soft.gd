@@ -316,7 +316,7 @@ static func _tri(view: PackedVector3Array, vnorm: PackedVector3Array, UV: Packed
 				ndv = clampf(nrm.dot(-dir.normalized()), 0.0, 1.0)
 			var edge := pow(1.0 - ndv, 3.0)
 			var fill := 0.34
-			var rim := Vector3(0.46, 0.56, 0.74) * edge * 0.40
+			var rim := Vector3(0.30, 0.30, 0.30) * edge * 0.08
 			var rgb := Color(
 				clampf(alb.r * (fill + 0.95 * ndl) + rim.x, 0.0, 1.0),
 				clampf(alb.g * (fill + 0.95 * ndl) + rim.y, 0.0, 1.0),
