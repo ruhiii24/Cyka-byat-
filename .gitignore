@@ -7,3 +7,10 @@
 
 # Local preview renders from the offline renderer.
 shots/
+
+# Import artifacts, also rebuilt from the .glb by whoever opens the project: the .uid side-cars
+# Godot writes next to every script, and the texture atlases it unpacks out of the model files.
+*.uid
+*_image_[0-9].png
+*_Image_[0-9].png
+sode_no_shirayuki_-_bleachrukiakuchiki_[0-9].png

@@ -6,8 +6,9 @@ extends Node3D
 # The sword only starts working once the cat hands it over (enabled = true).
 
 const BLADE_SCENE := preload("res://sode_no_shirayuki_-_bleachrukiakuchiki.glb")
-const SWORD_SCALE := 0.17        # the export is ~7 units long; this makes the blade a real katana
-const GRIP_Y := 6.35             # where the fist closes on the model, in the model's own units
+const SWORD_SCALE := 0.083       # the export is 7.17 units long and hangs off a 1.6x outfit, so
+                                 # this lands the katana at about 0.95 m - a real sword for her size
+const GRIP_Y := 6.76             # where the fist closes on the handle, in the model's own units
 const EDGE := Color("ffffff")
 const FROST := Color("cfe4ff")
 
@@ -60,20 +61,34 @@ func _build_blade() -> void:
 	blade.scale = Vector3.ONE * SWORD_SCALE
 	blade.rotation.x = PI
 	blade.position.y = GRIP_Y * SWORD_SCALE
-	_paint(model)
+	var material := _paint(model)
+	# The ribbon that spirals round the blade is part of the very same surface in the export, so it
+	# is split off here and hung on its own spring chain (see ribbon.gd). The blade itself, the guard
+	# and the handle stay one rigid piece.
+	var ribbon: Node = preload("res://ribbon.gd").new()
+	ribbon.name = "Ribbon"
+	add_child(ribbon)
+	ribbon.call("build", model, material)
 
-func _paint(n: Node) -> void:
+func _paint(n: Node) -> Material:
 	# Same 1998 material pass the outfits get, so the blade reads as painted PS1 geometry rather
-	# than a glossy modern render dropped into the island.
+	# than a glossy modern render dropped into the island. Returns it so the split ribbon can be
+	# painted to match.
+	var made: Material = null
 	if n is MeshInstance3D:
 		var mi := n as MeshInstance3D
 		if mi.mesh != null:
 			for i in mi.mesh.get_surface_count():
 				var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
 				if src != null and src.albedo_texture != null:
-					mi.set_surface_override_material(i, PS1.mat_textured(src.albedo_texture))
+					var m := PS1.mat_textured(src.albedo_texture)
+					mi.set_surface_override_material(i, m)
+					made = m
 	for c in n.get_children():
-		_paint(c)
+		var child := _paint(c)
+		if child != null:
+			made = child
+	return made
 
 # A quick white arc in front of her, so every skill reads as a sword move even when nothing is in
 # range of the damage check.

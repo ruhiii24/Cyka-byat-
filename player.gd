@@ -327,10 +327,12 @@ func _hold_sword() -> void:
 	if sword.get_parent() != null:
 		sword.get_parent().remove_child(sword)
 	hold.add_child(sword)
-	# The hand bone points down her fingers, so left alone the katana hangs through the floor. A
-	# quarter turn stands it up out of her fist, and a few degrees more keeps the blade clear of her
-	# hair. Every attack clip then swings it from there.
-	sword.transform = Transform3D(Basis.from_euler(Vector3(PI * 0.5, 0.0, -0.12)), Vector3.ZERO)
+	# The hand bone's local +Y runs down her fingers, so leaving the katana in that basis laid it flat
+	# and shot the blade backwards through her hips. Half a turn about the hand's X puts the blade
+	# straight up out of the fist with the handle hanging below it, and a little more leans it back
+	# off her hair. Every attack clip then swings it from there.
+	var upright := Basis(Vector3.RIGHT, PI + 0.26)
+	sword.transform = Transform3D(upright * Basis(Vector3.UP, -0.18), Vector3.ZERO)
 
 func swing(id: String) -> void:
 	# sword.gd calls this when a skill fires. The body clip is an attack pose, and _lock_t stops the

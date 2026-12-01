@@ -29,12 +29,24 @@ const TEX_AMOUNT := 0.42      # how far the grain pushes the base colour around
 const TEX_SIZE := 16          # 16x16 is plenty: PS1 textures were this small
 
 # Character tuning, kept here so the whole cast can be lifted together if one is still too dark.
+# These four numbers are picked against the island's real light, not by eye. main.gd gives the sun
+# energy 0.78 and ambient_light_energy 0.22, so out of the shader the sun delivers about 0.20 of
+# albedo (LIGHT_COLOR is colour * energy, then / PI) and ambient about 0.08. A clipped-to-black
+# kimono atlas has albedo around 0.01, which is why it read as a hole rather than cloth.
+#   lift 0.07     raises that near-black albedo to ~0.08 so folds can be lit at all
+#   sun_gain 1.8  makes her catch the sun harder than the terrain (0.36 vs 0.20 of albedo)
+#   wrap 0.20     only 1/6 of the sun survives on faces turned away, so she keeps a shadow side
+#   fill 0.10     her own colour unlit - an eighth of the lit value, not the third it was
+# Result: ~0.53 of albedo facing the sun, ~0.24 on the silhouette, a little under 2.2 : 1. Enough
+# step to read as a 3D body, too little to glow or to flatten her into a decal.
 const CHAR_BANDS := 3.0       # soft toon steps on the body
-const CHAR_FILL := 0.34       # how much of her own colour survives in shadow
-const CHAR_RIM := 0.40        # edge light strength
-const CHAR_BAND_MIX := 0.55   # how much of the toon step survives against the smooth gradient
-const CHAR_BRIGHTNESS := 1.12
-const CHAR_LIFT := 0.03
+const CHAR_FILL := 0.10       # unlit share of her own colour
+const CHAR_RIM := 0.30        # edge light strength
+const CHAR_BAND_MIX := 0.50   # how much of the toon step survives against the smooth gradient
+const CHAR_WRAP := 0.20       # share of the sun that reaches the shadow side
+const CHAR_SUN_GAIN := 1.8    # how much harder she catches the sun than the terrain
+const CHAR_BRIGHTNESS := 1.05
+const CHAR_LIFT := 0.07
 
 const _SOLID := """
 shader_type spatial;
@@ -159,11 +171,13 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, specular_disabled;
 uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform vec4 tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float bands = 3.0;      // soft toon steps; 0.0 = smooth
-uniform float band_mix = 0.55;  // how much of the step survives against the smooth gradient
-uniform float fill = 0.34;      // unlit share: her colours in the blue shade
-uniform float rim = 0.40;       // edge light, so a dark silhouette still separates from the grass
-uniform float brightness = 1.12;
-uniform float lift = 0.03;      // added flat: opens the near-blacks of the painted cloth a little
+uniform float band_mix = 0.50;  // how much of the step survives against the smooth gradient
+uniform float fill = 0.10;      // unlit share: her colours in the blue shade
+uniform float rim = 0.30;       // edge light, so a dark silhouette still separates from the grass
+uniform float wrap = 0.20;      // share of the sun that reaches a face turned away from it
+uniform float sun_gain = 1.8;   // her response to the sun, brighter than the terrain's
+uniform float brightness = 1.05;
+uniform float lift = 0.07;      // added flat: opens the near-blacks of the painted cloth
 
 void fragment() {
 	vec3 c = texture(tex, UV).rgb * tint.rgb;
@@ -179,13 +193,14 @@ void fragment() {
 }
 
 void light() {
-	// Wrapped N.L, so the terminator sits behind the limb instead of cutting her in half.
-	float ndl = clamp(dot(NORMAL, LIGHT) * 0.5 + 0.5, 0.0, 1.0);
+	// Wrapped N.L: a face turned away still catches `wrap` of the sun, so the terminator sits
+	// behind the limb instead of sawing her in half, but she keeps a shadow side.
+	float ndl = clamp((dot(NORMAL, LIGHT) + wrap) / (1.0 + wrap), 0.0, 1.0);
 	if (bands > 0.5) {
 		float stepped = floor(ndl * bands + 0.5) / bands;
 		ndl = mix(ndl, stepped, band_mix);
 	}
-	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;
+	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR * sun_gain / PI;
 }
 """
 
@@ -302,6 +317,8 @@ static func char_mat(tex: Texture2D, tint := Color.WHITE) -> ShaderMaterial:
 	m.set_shader_parameter("band_mix", CHAR_BAND_MIX)
 	m.set_shader_parameter("fill", CHAR_FILL)
 	m.set_shader_parameter("rim", CHAR_RIM)
+	m.set_shader_parameter("wrap", CHAR_WRAP)
+	m.set_shader_parameter("sun_gain", CHAR_SUN_GAIN)
 	m.set_shader_parameter("brightness", CHAR_BRIGHTNESS)
 	m.set_shader_parameter("lift", CHAR_LIFT)
 	_char_cache[key] = m
