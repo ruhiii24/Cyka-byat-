@@ -241,8 +241,9 @@ func _find_skeleton(n: Node) -> Skeleton3D:
 	return null
 
 func _paint(body: Node3D) -> void:
-	# The imported outfits keep their painted atlas, but through the game's 1998 material
-	# so Rukia's face stays as soft and readable as the island around her.
+	# The imported outfits keep their painted atlas through the character material: sharp filtering,
+	# smooth normals and rim light. The island's PS1 material turned her near-black cloth into one
+	# flat silhouette, which is the one place the 1998 look had to give way.
 	_paint_walk(body)
 
 func _paint_walk(n: Node) -> void:
@@ -252,7 +253,7 @@ func _paint_walk(n: Node) -> void:
 			for i in mi.mesh.get_surface_count():
 				var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
 				if src != null and src.albedo_texture != null:
-					mi.set_surface_override_material(i, PS1.mat_textured(src.albedo_texture))
+					mi.set_surface_override_material(i, PS1.char_mat(src.albedo_texture))
 	for c in n.get_children():
 		_paint_walk(c)
 

@@ -28,6 +28,14 @@ const TEX_SCALE := 0.45       # grain tiles per metre - chunky, readable blocks
 const TEX_AMOUNT := 0.42      # how far the grain pushes the base colour around
 const TEX_SIZE := 16          # 16x16 is plenty: PS1 textures were this small
 
+# Character tuning, kept here so the whole cast can be lifted together if one is still too dark.
+const CHAR_BANDS := 3.0       # soft toon steps on the body
+const CHAR_FILL := 0.34       # how much of her own colour survives in shadow
+const CHAR_RIM := 0.40        # edge light strength
+const CHAR_BAND_MIX := 0.55   # how much of the toon step survives against the smooth gradient
+const CHAR_BRIGHTNESS := 1.12
+const CHAR_LIFT := 0.03
+
 const _SOLID := """
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, specular_disabled;
@@ -133,6 +141,54 @@ void light() {
 }
 """
 
+const _CHAR := """
+shader_type spatial;
+// Character material - the cast, not the island.
+//
+// The 1998 tricks earn their keep on cliffs and grass, but on a 1 m tall girl made of nearly black
+// cloth they destroy her: snapped vertices make her boil, per-triangle flat shading wipes out every
+// fold, nearest filtering turns a 2048 atlas into crawling blocks, and four light steps leave the
+// shadow half of a black kimono as one dead shape. So the outfits keep the atlas, smooth normals
+// and mip-mapped filtering, and get soft wrap lighting plus a rim - the way a 1998 game drew its
+// hero: flat colours, but readable form and a bright edge against the background.
+//
+// cull_disabled stays: the outfits are built from thin single-sided planes (pleats, cuffs, hair
+// cards) and culling them makes whole pieces vanish as she turns.
+render_mode blend_mix, depth_draw_opaque, cull_disabled, specular_disabled;
+
+uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform vec4 tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform float bands = 3.0;      // soft toon steps; 0.0 = smooth
+uniform float band_mix = 0.55;  // how much of the step survives against the smooth gradient
+uniform float fill = 0.34;      // unlit share: her colours in the blue shade
+uniform float rim = 0.40;       // edge light, so a dark silhouette still separates from the grass
+uniform float brightness = 1.12;
+uniform float lift = 0.03;      // added flat: opens the near-blacks of the painted cloth a little
+
+void fragment() {
+	vec3 c = texture(tex, UV).rgb * tint.rgb;
+	c = clamp(c * brightness + vec3(lift), vec3(0.0), vec3(1.0));
+	ALBEDO = c;
+
+	// The island's shade is one flat blue. Giving back a share of her own albedo unlit keeps the
+	// skin and the sash readable when she stands with her back to the sun.
+	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	float edge = pow(1.0 - ndv, 3.0);
+	EMISSION = c * fill + vec3(0.46, 0.56, 0.74) * edge * rim;
+	ROUGHNESS = 1.0;
+}
+
+void light() {
+	// Wrapped N.L, so the terminator sits behind the limb instead of cutting her in half.
+	float ndl = clamp(dot(NORMAL, LIGHT) * 0.5 + 0.5, 0.0, 1.0);
+	if (bands > 0.5) {
+		float stepped = floor(ndl * bands + 0.5) / bands;
+		ndl = mix(ndl, stepped, band_mix);
+	}
+	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;
+}
+"""
+
 const _GLOW := """
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, unshaded;
@@ -158,10 +214,12 @@ void fragment() {
 
 static var _solid_shader: Shader = null
 static var _textured_shader: Shader = null
+static var _char_shader: Shader = null
 static var _glow_shader: Shader = null
 static var _grain_tex: ImageTexture = null
 static var _solid_cache: Dictionary = {}
 static var _textured_cache: Dictionary = {}
+static var _char_cache: Dictionary = {}
 static var _glow_cache: Dictionary = {}
 
 static func _shader(glow: bool) -> Shader:
@@ -226,6 +284,27 @@ static func mat_textured(tex: Texture2D, tint := Color.WHITE) -> ShaderMaterial:
 	m.set_shader_parameter("snap_grid", SNAP_GRID)
 	m.set_shader_parameter("light_bands", LIGHT_BANDS)
 	_textured_cache[key] = m
+	return m
+
+static func char_mat(tex: Texture2D, tint := Color.WHITE) -> ShaderMaterial:
+	# The playable cast's material: painted atlas at full resolution, smooth shading, rim lit.
+	var key := "%d@%s" % [tex.get_instance_id(), tint.to_html()]
+	if _char_cache.has(key):
+		return _char_cache[key] as ShaderMaterial
+	if _char_shader == null:
+		_char_shader = Shader.new()
+		_char_shader.code = _CHAR
+	var m := ShaderMaterial.new()
+	m.shader = _char_shader
+	m.set_shader_parameter("tex", tex)
+	m.set_shader_parameter("tint", tint)
+	m.set_shader_parameter("bands", CHAR_BANDS)
+	m.set_shader_parameter("band_mix", CHAR_BAND_MIX)
+	m.set_shader_parameter("fill", CHAR_FILL)
+	m.set_shader_parameter("rim", CHAR_RIM)
+	m.set_shader_parameter("brightness", CHAR_BRIGHTNESS)
+	m.set_shader_parameter("lift", CHAR_LIFT)
+	_char_cache[key] = m
 	return m
 
 static func glow(c: Color, energy := 1.6) -> ShaderMaterial:
