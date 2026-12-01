@@ -154,16 +154,16 @@ func _first_skeleton(n: Node) -> Skeleton3D:
 	return null
 
 func _apply_painted_material(mi: MeshInstance3D) -> void:
-	# Her fur is a painted atlas, so it goes through the textured PS1 material: nearest sampling
-	# (crunchy, not blurred), flat facets and light bands like the rest of the cast, plus a small
-	# unlit lift of her own colour so the island's blue shadow cannot tint her grey.
+	# Her fur is a painted atlas, so it goes through the character material with smooth shading
+	# and mip-mapped filtering, like the rest of the cast. This keeps her fur detail clear
+	# instead of the PS1 textured look (flat facets, snapped vertices, nearest filtering).
 	if mi.mesh == null:
 		return
 	for i in mi.mesh.get_surface_count():
 		var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
 		if src == null or src.albedo_texture == null:
 			continue
-		mi.set_surface_override_material(i, PS1.mat_textured(src.albedo_texture))
+		mi.set_surface_override_material(i, PS1.char_mat(src.albedo_texture))
 
 # --- Clip builder -------------------------------------------------------------
 # Godot stores a bone's pose rotation as its full local rotation, so a clip that keys a bone has to
