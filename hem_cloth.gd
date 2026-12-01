@@ -9,22 +9,29 @@ extends Node3D
 # That gives the hem the motion a skirt needs - it lags behind her when she runs, throws out
 # when she turns, flares when she is airborne - while the painted weights keep the waist
 # closed and the pleats shaded as the artist drew them.
+#
+# A bone pose rotation *replaces* the bone's local rest rotation, and these skirt bones are
+# modelled hanging down (their rest basis already holds a ~183 degree turn). Writing a pose
+# built only from the turn therefore threw that 183 degree rest away and snapped every panel
+# inside out, which is what turned the kimono into rags. The turn has to be inserted above the
+# bone and the bone's own rest rotation kept, exactly like anim_lib.local_basis does for clips.
 
 const SKIRT_BONES := ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]
 const SKIRT_FALLBACK := [19, 23, 24, 25]   # the same panels by index, for a rig with no names
 const REF_SPEED := 4.5       # her run speed: the bend above is scaled against this
 const STIFFNESS := 24.0
 const DAMPING := 5.0
-const TILT_TRAIL := 0.26     # radians of lag at full run, at the back of the hem
-const TILT_TURN := 0.16      # radians thrown outward by a hard turn
-const TILT_GRAVITY := 0.30   # how far the hem hangs off a tilted body
-const FLARE := 0.09          # panels open away from the legs as she picks up speed
-const IDLE_SWAY := 0.05      # a slow drift so the hem is never dead still
-const MAX_BEND := 0.45       # radians at the hip; more than this stretches the waist weights
+const TILT_TRAIL := 0.14     # radians of lag at full run, at the back of the hem
+const TILT_TURN := 0.10      # radians thrown outward by a hard turn
+const TILT_GRAVITY := 0.22   # how far the hem hangs off a tilted body
+const FLARE := 0.05          # panels open away from the legs as she picks up speed
+const IDLE_SWAY := 0.03      # a slow drift so the hem is never dead still
+const MAX_BEND := 0.22       # radians at the hip: a panel is rigid, so more than this creases it
 
 var _skel: Skeleton3D = null
 var _bones: Array[int] = []
-var _rest: Array[Basis] = []
+var _rest_local: Array[Basis] = []   # the bone's rest rotation, relative to its parent
+var _parent_rest: Array[Basis] = []  # the parent's rest rotation, in skeleton space
 var _outward: Array[Vector3] = []
 var _springs: Array[Vector2] = []
 var _speeds: Array[Vector2] = []
@@ -49,7 +56,9 @@ func build(skel: Skeleton3D) -> void:
 				_bones.append(idx)
 	for idx in _bones:
 		var rest := skel.get_bone_global_rest(idx)
-		_rest.append(rest.basis.orthonormalized())
+		_rest_local.append(skel.get_bone_rest(idx).basis.orthonormalized())
+		var parent := skel.get_bone_parent(idx)
+		_parent_rest.append(skel.get_bone_global_rest(parent).basis.orthonormalized() if parent >= 0 else Basis.IDENTITY)
 		# Which way this panel hangs off the body, so it can open outward from her.
 		var out := rest.origin - hips_rest
 		out.y = 0.0
@@ -106,7 +115,9 @@ func _swing(delta: float) -> void:
 
 func _set_tilt(i: int, s: Vector2) -> void:
 	if s.length() < 0.0005:
-		_skel.set_bone_pose_rotation(_bones[i], Quaternion.IDENTITY)
+		# "No bend" is the bone's own rest rotation, never identity: identity would drop the
+		# panel's 183 degree rest and flip it up over her head.
+		_skel.set_bone_pose_rotation(_bones[i], _rest_local[i].get_rotation_quaternion())
 		return
 	var dir := Vector3(s.x, 0.0, s.y).normalized()
 	# The panels point down, so turning them about (down x wanted direction) swings the hem in
@@ -114,8 +125,11 @@ func _set_tilt(i: int, s: Vector2) -> void:
 	var axis := Vector3.DOWN.cross(dir).normalized()
 	if axis.length_squared() < 0.0001:
 		return
-	# A pose rotation *replaces* the bone's rest rotation, and each skirt bone has its own tilted
-	# rest basis, so the turn is built in character space and carried through that basis:
-	# pose = rest^-1 * turn * rest keeps the bone's head exactly where the skeleton put it.
+	# The turn is expressed in skeleton space, but the pose rotation lives above the bone and
+	# *replaces* its rest rotation, so the turn goes above the parent's rest basis and the bone's
+	# own rest rotation is multiplied back on the right:
+	# pose = parent_rest^-1 * turn * parent_rest * bone_rest
 	var bend := Basis(axis, minf(s.length(), MAX_BEND))
-	_skel.set_bone_pose_rotation(_bones[i], (_rest[i].inverse() * bend * _rest[i]).get_rotation_quaternion())
+	var above := _parent_rest[i]
+	var pose := above.inverse() * bend * above * _rest_local[i]
+	_skel.set_bone_pose_rotation(_bones[i], pose.get_rotation_quaternion())
