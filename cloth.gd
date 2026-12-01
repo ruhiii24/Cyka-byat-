@@ -14,14 +14,13 @@ extends Node
 const MAX_ANGLE := 0.15          # ~8.6 degrees; kept small so the hem cannot fold or sprout wings
 const SPRING := 20.0             # pull back to rest
 const DAMPING := 0.90            # velocity kept per 60 Hz step
-const INERTIA := 0.8             # body speed -> swing, in radians per metre/second
+const INERTIA := 1.5             # body speed -> swing, in radians per metre/second
 const TURN_PULL := 0.30
 const GRAVITY_PULL := 1.2
 const SHARE := 0.45              # how much of a bone's own swing survives the pleat smoothing
 const TIP := 0.17                # how far down a hem bone the cloth surface is checked
 const LEG_CLEAR := 0.085         # clearance kept from the leg bones
 
-const Anim := preload("res://anim_lib.gd")
 
 var skel: Skeleton3D
 var _chains: Array = []          # [{"bones": PackedStringArray, "legs": bool}]
@@ -74,7 +73,6 @@ func _process(delta: float) -> void:
 	_fwd = fwd
 	# Work in the skeleton's own axes so the answer does not change when she turns around.
 	var travel := xf.basis.inverse() * _body
-	var down := (xf.basis.inverse() * Vector3.DOWN).normalized()
 	_collect_legs()
 
 	for chain in _chains:
@@ -84,8 +82,11 @@ func _process(delta: float) -> void:
 		for nm in bones:
 			var s: Vector3 = _swing.get(nm, Vector3.ZERO)
 			var v: Vector3 = _vel.get(nm, Vector3.ZERO)
-			var drive := -travel * INERTIA
-			drive += down * GRAVITY_PULL * 0.04
+			# The swing must stay in the horizontal plane: a vertical component spins the
+			# bone around its own (down) axis and twists the pleats instead of swinging
+			# them. Gravity's hang is already in the rest pose, so it does not need to
+			# be re-driven here.
+			var drive := Vector3(-travel.x, 0.0, -travel.z) * INERTIA
 			drive += Vector3.FORWARD * clampf(-turn * TURN_PULL * 0.02, -0.5, 0.5)
 			v += (drive - s * SPRING) * dt
 			v *= pow(DAMPING, dt * 60.0)
@@ -96,7 +97,9 @@ func _process(delta: float) -> void:
 			var own: Vector3 = fresh[nm]
 			var blended := own.lerp(avg, SHARE)
 			_vel[nm] = blended
-			_swing[nm] = ((_swing[nm] as Vector3) + blended * dt).limit_length(MAX_ANGLE)
+			var next: Vector3 = ((_swing[nm] as Vector3) + blended * dt)
+			next.y = 0.0
+			_swing[nm] = next.limit_length(MAX_ANGLE)
 
 	for chain in _chains:
 		var bones: PackedStringArray = chain["bones"]
@@ -112,7 +115,18 @@ func _process(delta: float) -> void:
 				rot = Quaternion(s / angle, angle)
 			if collide:
 				rot = _clear_legs(idx, rot)
-			skel.set_bone_pose_rotation(idx, Anim.local_quat(skel, nm, rot))
+			# set_bone_pose_rotation is an OFFSET from the rest pose (global =
+			# parent * rest * pose), not a replacement, so the animation-track
+			# helper (which folds `rest` in for the replace convention) must not
+			# be used here: it double-applies the rest and twists the pleats.
+			# Convert the skeleton-space swing to the bone's local offset instead.
+			var rest_b: Basis = skel.get_bone_rest(idx).basis.orthonormalized()
+			var parent_i := skel.get_bone_parent(idx)
+			var above_b := Basis.IDENTITY
+			if parent_i >= 0:
+				above_b = skel.get_bone_global_rest(parent_i).basis.orthonormalized()
+			var pose_b: Basis = rest_b.inverse() * above_b.inverse() * Basis(rot) * above_b * rest_b
+			skel.set_bone_pose_rotation(idx, pose_b.get_rotation_quaternion())
 
 func _collect_legs() -> void:
 	_legs.clear()
