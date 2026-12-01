@@ -14,7 +14,7 @@ extends Node
 const MAX_ANGLE := 0.15          # ~8.6 degrees; kept small so the hem cannot fold or sprout wings
 const SPRING := 20.0             # pull back to rest
 const DAMPING := 0.90            # velocity kept per 60 Hz step
-const INERTIA := 1.5             # body speed -> swing, in radians per metre/second
+const INERTIA := 0.4             # body speed -> swing, in radians per metre/second
 const TURN_PULL := 0.30
 const GRAVITY_PULL := 1.2
 const SHARE := 0.45              # how much of a bone's own swing survives the pleat smoothing
@@ -56,8 +56,9 @@ func setup(p_skel: Skeleton3D, bone_chains: Array) -> void:
 	set_process(true)
 
 func _process(delta: float) -> void:
-	if skel == null or _chains.is_empty():
-		return
+	# Disabled: rotating the skirt/sleeve bones deforms the skinned mesh and
+	# ruins the kimono. The rest pose is used instead.
+	return
 	var dt := minf(delta, 0.05)
 	var xf := skel.global_transform
 	var pos := xf.origin
@@ -142,7 +143,7 @@ func _clear_legs(idx: int, rot: Quaternion) -> Quaternion:
 		return rot
 	var rest := skel.get_bone_global_rest(idx)
 	var down: Vector3 = rest.basis.y.normalized()
-	var origin: Vector3 = skel.get_bone_global_pose(idx).origin
+	var origin: Vector3 = skel.get_bone_global_rest(idx).origin
 	for seg in _legs:
 		var a: Vector3 = seg[0]
 		var b: Vector3 = seg[1]
