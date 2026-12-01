@@ -205,16 +205,13 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	_paint(body)
 	record["skel"] = skel
 	record["anim"] = Anim.make_player(body, skel, _biped_clips())
-	# Both outfits have four skirt hem bones, and the kimono adds two big sleeve bones. Each hem is a
-	# spring with gravity and leg collision (see cloth.gd) instead of the whole hem moving as one
-	# rigid piece.
-	var chains: Array = [["skirt.F", "skirt.B", "skirt.L", "skirt.R"]]
-	if skel.find_bone("sleeve.L") >= 0 and skel.find_bone("sleeve.R") >= 0:
-		chains.append({"bones": ["sleeve.L", "sleeve.R"], "legs": false})
-	var cloth: Node = preload("res://cloth.gd").new()
-	cloth.setup(skel, chains)
-	body.add_child(cloth)
-	record["cloth"] = cloth
+	# Hem cloth as a separate skinned mesh on its own spring skeleton (like ribbon.gd),
+	# so the skirt swings without deforming the original body mesh.
+	var material := _first_material(body)
+	var hem: Node = preload("res://hem_cloth.gd").new()
+	body.add_child(hem)
+	hem.call("build", body, material)
+	record["cloth"] = hem
 	var holder := BoneAttachment3D.new()
 	holder.bone_name = "head"
 	skel.add_child(holder)
@@ -236,6 +233,20 @@ func _find_skeleton(n: Node) -> Skeleton3D:
 		return n
 	for c in n.get_children():
 		var found := _find_skeleton(c)
+		if found != null:
+			return found
+	return null
+
+func _first_material(n: Node) -> Material:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		if mi.mesh != null:
+			for i in mi.mesh.get_surface_count():
+				var m := mi.get_surface_override_material(i)
+				if m != null:
+					return m
+	for c in n.get_children():
+		var found := _first_material(c)
 		if found != null:
 			return found
 	return null
