@@ -210,7 +210,7 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	var material := _first_material(body)
 	var hem: Node = preload("res://hem_cloth.gd").new()
 	body.add_child(hem)
-	hem.call("build", body, material)
+	hem.call("build", body, material, skel)
 	record["cloth"] = hem
 	var holder := BoneAttachment3D.new()
 	holder.bone_name = "head"
