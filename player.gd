@@ -5,7 +5,7 @@ extends CharacterBody3D
 # Mobile: the on-screen joystick and jump button from touch_controls.gd.
 #
 # The body is the user's Rukia GLB, rigged with a real Skeleton3D (see the *rigged.glb files).
-# Animations are built in code by anim_lib.gd, the skirt and sleeves are simulated by cloth.gd,
+# Animations are built in code by anim_lib.gd, the kimono hem is driven by hem_cloth.gd,
 # and blinking / mood are the overlays in face.gd. Idle long enough and she sits down.
 
 signal emoted(id: String)
@@ -43,6 +43,7 @@ const WALL_COOLDOWN := 0.22    # stops her re-grabbing the same wall right after
 const SIT_AFTER := 8.0            # seconds of standing still before she sits down
 const RUN_SPEED := 4.2
 const EMOTES := ["wave", "dance", "cheer", "heart"]
+const COMBO_WINDOW := 0.9        # how soon a second slash turns into the backhand cut
 
 const DUST := Color("f4ecda")
 
@@ -82,6 +83,8 @@ var walk_t := 0.0
 var idle_t := 0.0
 
 var _state := ""
+var _combo := 0                 # which slash the next SLASH press plays
+var _combo_t := 0.0
 var _emote := ""
 var _sitting := false
 var _idle_time := 0.0
@@ -205,12 +208,11 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	_paint(body)
 	record["skel"] = skel
 	record["anim"] = Anim.make_player(body, skel, _biped_clips())
-	# Hem cloth as a separate skinned mesh on its own spring skeleton (like ribbon.gd),
-	# so the skirt swings without deforming the original body mesh.
-	var material := _first_material(body)
+	# The kimono stays one weighted mesh: hem_cloth.gd swings the skirt bones it already has
+	# instead of cutting the garment into a second mesh, which left holes at the waist.
 	var hem: Node = preload("res://hem_cloth.gd").new()
 	body.add_child(hem)
-	hem.call("build", body, material, skel)
+	hem.call("build", skel)
 	record["cloth"] = hem
 	var holder := BoneAttachment3D.new()
 	holder.bone_name = "head"
@@ -233,20 +235,6 @@ func _find_skeleton(n: Node) -> Skeleton3D:
 		return n
 	for c in n.get_children():
 		var found := _find_skeleton(c)
-		if found != null:
-			return found
-	return null
-
-func _first_material(n: Node) -> Material:
-	if n is MeshInstance3D:
-		var mi := n as MeshInstance3D
-		if mi.mesh != null:
-			for i in mi.mesh.get_surface_count():
-				var m := mi.get_surface_override_material(i)
-				if m != null:
-					return m
-	for c in n.get_children():
-		var found := _first_material(c)
 		if found != null:
 			return found
 	return null
@@ -351,6 +339,12 @@ func swing(id: String) -> void:
 	var rec := _current()
 	var anim := rec.get("anim", null) as AnimationPlayer
 	var clip := "atk_" + id
+	if id == "slash":
+		# Two cuts alternate while the combo window is open, so mashing SLASH reads as a
+		# right-then-left pair instead of the same swing twice.
+		clip = "atk_slash2" if _combo == 1 else "atk_slash"
+		_combo = 1 - _combo
+		_combo_t = COMBO_WINDOW
 	if anim == null or not anim.has_animation(clip):
 		return
 	_sitting = false
@@ -509,42 +503,58 @@ func _biped_clips() -> Dictionary:
 			{"bone": "chest", "rot": [[0.0, Vector3(0, 0, 0)], [0.4, Vector3(4, 0, 0)], [1.2, Vector3(4, 0, 0)], [1.6, Vector3(0, 0, 0)]]},
 			{"bone": "head", "rot": [[0.0, Vector3(0, 0, 0)], [0.4, Vector3(-6, 0, 12)], [1.2, Vector3(-6, 0, 10)], [1.6, Vector3(0, 0, 0)]]},
 		]},
-		"atk_slash": {"len": 0.42, "loop": false, "tracks": [
-			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-70, 0, -40)], [0.1, Vector3(-112, -25, -100)], [0.22, Vector3(10, 20, 30)], [0.34, Vector3(-22, 5, -12)], [0.42, Vector3(0, 0, 0)]]},
-			{"bone": "forearm.R", "rot": [[0.0, Vector3(-50, 0, 0)], [0.1, Vector3(-80, 0, 0)], [0.22, Vector3(-10, 0, 0)], [0.42, Vector3(0, 0, 0)]]},
-			{"bone": "hand.R", "rot": [[0.0, Vector3(0, 0, -20)], [0.12, Vector3(0, 0, -42)], [0.24, Vector3(0, 0, 12)], [0.42, Vector3(0, 0, 0)]]},
-			{"bone": "chest", "rot": [[0.0, Vector3(1, 0, 0)], [0.1, Vector3(-4, -18, 0)], [0.24, Vector3(6, 18, 0)], [0.42, Vector3(0, 0, 0)]]},
-			{"bone": "hips", "rot": [[0.0, Vector3.ZERO], [0.1, Vector3(0, -10, 0)], [0.24, Vector3(0, 10, 0)], [0.42, Vector3.ZERO]]},
-			{"bone": "head", "rot": [[0.0, Vector3.ZERO], [0.1, Vector3(-4, -8, 0)], [0.24, Vector3(2, 10, 0)], [0.42, Vector3.ZERO]]},
-			{"bone": "thigh.L", "rot": [[0.0, Vector3(-6, 0, 0)], [0.42, Vector3(-6, 0, 0)]]},
-			{"bone": "thigh.R", "rot": [[0.0, Vector3(6, 0, 0)], [0.42, Vector3(6, 0, 0)]]},
+		"atk_slash": {"len": 0.55, "loop": false, "tracks": [
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-30, 10, -34)], [0.12, Vector3(-118, -18, -96)], [0.22, Vector3(-58, 10, -26)], [0.32, Vector3(20, 24, 36)], [0.44, Vector3(-8, 6, -6)], [0.55, Vector3.ZERO]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-38, 0, 0)], [0.12, Vector3(-76, 0, -8)], [0.26, Vector3(-10, 0, 0)], [0.55, Vector3.ZERO]]},
+			{"bone": "hand.R", "rot": [[0.0, Vector3(0, 0, -10)], [0.12, Vector3(0, 0, -42)], [0.24, Vector3(0, 0, 18)], [0.55, Vector3.ZERO]]},
+			{"bone": "shoulder.R", "rot": [[0.0, Vector3.ZERO], [0.12, Vector3(-10, 0, -8)], [0.32, Vector3(6, 0, 6)], [0.55, Vector3.ZERO]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(0, 4, 0)], [0.12, Vector3(-6, -22, -4)], [0.32, Vector3(8, 20, 4)], [0.46, Vector3(2, 6, 0)], [0.55, Vector3.ZERO]]},
+			{"bone": "hips", "rot": [[0.0, Vector3(0, 2, 0)], [0.12, Vector3(0, -12, -2)], [0.32, Vector3(0, 12, 2)], [0.55, Vector3.ZERO]]},
+			{"bone": "hips", "pos": [[0.0, Vector3.ZERO], [0.12, Vector3(0, -0.02, 0)], [0.24, Vector3(0, -0.05, 0.01)], [0.55, Vector3.ZERO]]},
+			{"bone": "head", "rot": [[0.0, Vector3.ZERO], [0.12, Vector3(-4, -10, 0)], [0.32, Vector3(3, 12, 0)], [0.55, Vector3.ZERO]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-6, 0, 2)], [0.22, Vector3(-16, 0, 3)], [0.55, Vector3(-2, 0, 1)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(6, 0, -2)], [0.22, Vector3(2, 0, -3)], [0.55, Vector3.ZERO]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(8, 0, 0)], [0.22, Vector3(16, 0, 0)], [0.55, Vector3(2, 0, 0)]]},
 		]},
-		"atk_tsukishiro": {"len": 0.8, "loop": false, "tracks": [
-			{"bone": "upper_arm.R", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-160, 0, -12)], [0.34, Vector3(-172, 0, -8)], [0.5, Vector3(32, 0, -6)], [0.66, Vector3(10, 0, 0)], [0.8, Vector3.ZERO]]},
-			{"bone": "forearm.R", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-30, 0, 0)], [0.5, Vector3(0, 0, 0)], [0.8, Vector3.ZERO]]},
-			{"bone": "hand.R", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(0, 0, -18)], [0.5, Vector3(0, 0, 10)], [0.8, Vector3.ZERO]]},
-			{"bone": "upper_arm.L", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-150, 0, 25)], [0.5, Vector3(18, 0, 15)], [0.8, Vector3.ZERO]]},
-			{"bone": "forearm.L", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-40, 0, 0)], [0.5, Vector3(0, 0, 0)], [0.8, Vector3.ZERO]]},
-			{"bone": "chest", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(14, 0, 0)], [0.5, Vector3(-16, 0, 0)], [0.8, Vector3.ZERO]]},
-			{"bone": "hips", "pos": [[0.0, Vector3.ZERO], [0.2, Vector3(0, 0.03, 0)], [0.5, Vector3(0, -0.14, 0)], [0.8, Vector3.ZERO]]},
-			{"bone": "thigh.L", "rot": [[0.0, Vector3.ZERO], [0.5, Vector3(-26, 0, 6)], [0.8, Vector3.ZERO]]},
-			{"bone": "thigh.R", "rot": [[0.0, Vector3.ZERO], [0.5, Vector3(-26, 0, -6)], [0.8, Vector3.ZERO]]},
-			{"bone": "shin.L", "rot": [[0.0, Vector3.ZERO], [0.5, Vector3(44, 0, 0)], [0.8, Vector3.ZERO]]},
-			{"bone": "shin.R", "rot": [[0.0, Vector3.ZERO], [0.5, Vector3(44, 0, 0)], [0.8, Vector3.ZERO]]},
-			{"bone": "head", "rot": [[0.0, Vector3.ZERO], [0.2, Vector3(-10, 0, 0)], [0.5, Vector3(10, 0, 0)], [0.8, Vector3.ZERO]]},
+		"atk_slash2": {"len": 0.50, "loop": false, "tracks": [
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(24, 22, 32)], [0.10, Vector3(8, 32, 56)], [0.24, Vector3(-72, -10, -22)], [0.34, Vector3(-104, -22, -62)], [0.44, Vector3(-20, -6, -14)], [0.50, Vector3.ZERO]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-18, 0, 10)], [0.10, Vector3(-40, 0, 16)], [0.26, Vector3(-30, 0, 0)], [0.50, Vector3.ZERO]]},
+			{"bone": "hand.R", "rot": [[0.0, Vector3(0, 0, 12)], [0.10, Vector3(0, 0, 30)], [0.26, Vector3(0, 0, -20)], [0.50, Vector3.ZERO]]},
+			{"bone": "shoulder.R", "rot": [[0.0, Vector3(4, 0, 0)], [0.10, Vector3(8, 0, 6)], [0.26, Vector3(-10, 0, -12)], [0.50, Vector3.ZERO]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(2, 12, 0)], [0.10, Vector3(4, 22, 3)], [0.26, Vector3(-4, -18, -3)], [0.38, Vector3(-1, -6, 0)], [0.50, Vector3.ZERO]]},
+			{"bone": "hips", "rot": [[0.0, Vector3(0, 6, 0)], [0.10, Vector3(0, 14, 2)], [0.26, Vector3(0, -12, -2)], [0.50, Vector3.ZERO]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.02, 0)], [0.12, Vector3(0, -0.045, 0)], [0.28, Vector3(0, -0.01, 0)], [0.50, Vector3.ZERO]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, 6, 0)], [0.10, Vector3(0, 10, 0)], [0.26, Vector3(-4, -10, 0)], [0.50, Vector3.ZERO]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-4, 0, 2)], [0.26, Vector3(-12, 0, 3)], [0.50, Vector3.ZERO]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(4, 0, -2)], [0.26, Vector3(2, 0, -3)], [0.50, Vector3.ZERO]]},
 		]},
-		"atk_hakuren": {"len": 0.95, "loop": false, "tracks": [
-			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-40, 0, -30)], [0.25, Vector3(-100, -30, -130)], [0.5, Vector3(-70, 40, -10)], [0.7, Vector3(-50, 50, 10)], [0.95, Vector3.ZERO]]},
-			{"bone": "forearm.R", "rot": [[0.0, Vector3(-40, 0, 0)], [0.25, Vector3(-70, 0, 0)], [0.5, Vector3(-10, 0, 0)], [0.95, Vector3.ZERO]]},
-			{"bone": "hand.R", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(0, 0, -42)], [0.5, Vector3(0, 0, 20)], [0.95, Vector3.ZERO]]},
-			{"bone": "upper_arm.L", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(-30, 0, 40)], [0.5, Vector3(-20, 0, 60)], [0.95, Vector3.ZERO]]},
-			{"bone": "chest", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(6, -26, 0)], [0.5, Vector3(10, 26, 0)], [0.7, Vector3(4, 10, 0)], [0.95, Vector3.ZERO]]},
-			{"bone": "hips", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(0, -16, 0)], [0.5, Vector3(0, 20, 0)], [0.95, Vector3.ZERO]]},
-			{"bone": "hips", "pos": [[0.0, Vector3.ZERO], [0.25, Vector3(0, -0.03, 0)], [0.5, Vector3(0, -0.06, 0)], [0.95, Vector3.ZERO]]},
-			{"bone": "head", "rot": [[0.0, Vector3.ZERO], [0.25, Vector3(-4, -14, 0)], [0.5, Vector3(0, 16, 0)], [0.95, Vector3.ZERO]]},
-			{"bone": "thigh.L", "rot": [[0.0, Vector3.ZERO], [0.3, Vector3(-34, 0, 4)], [0.6, Vector3(-10, 0, 2)], [0.95, Vector3.ZERO]]},
-			{"bone": "shin.L", "rot": [[0.0, Vector3.ZERO], [0.3, Vector3(30, 0, 0)], [0.6, Vector3(12, 0, 0)], [0.95, Vector3.ZERO]]},
-			{"bone": "thigh.R", "rot": [[0.0, Vector3.ZERO], [0.3, Vector3(16, 0, -4)], [0.6, Vector3(-6, 0, -2)], [0.95, Vector3.ZERO]]},
+		"atk_tsukishiro": {"len": 0.95, "loop": false, "tracks": [
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3.ZERO], [0.18, Vector3(-160, 0, -14)], [0.30, Vector3(-176, 2, -8)], [0.42, Vector3(34, 0, -4)], [0.56, Vector3(28, 0, -2)], [0.74, Vector3(6, 0, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3.ZERO], [0.18, Vector3(-28, 0, 0)], [0.30, Vector3(-18, 0, 0)], [0.42, Vector3(4, 0, 0)], [0.74, Vector3(2, 0, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "hand.R", "rot": [[0.0, Vector3.ZERO], [0.18, Vector3(0, 0, -14)], [0.30, Vector3(0, 0, -20)], [0.42, Vector3(0, 0, 8)], [0.95, Vector3.ZERO]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3.ZERO], [0.18, Vector3(-150, 8, 24)], [0.30, Vector3(-166, 10, 18)], [0.42, Vector3(18, 8, 14)], [0.74, Vector3(6, 0, 4)], [0.95, Vector3.ZERO]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3.ZERO], [0.18, Vector3(-46, 0, 0)], [0.30, Vector3(-38, 0, 0)], [0.42, Vector3.ZERO], [0.95, Vector3.ZERO]]},
+			{"bone": "chest", "rot": [[0.0, Vector3.ZERO], [0.18, Vector3(16, 0, 0)], [0.30, Vector3(20, 0, 0)], [0.42, Vector3(-22, 0, 0)], [0.62, Vector3(-14, 0, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "hips", "pos": [[0.0, Vector3.ZERO], [0.18, Vector3(0, 0.03, 0)], [0.30, Vector3(0, 0.04, 0)], [0.42, Vector3(0, -0.16, 0.02)], [0.66, Vector3(0, -0.09, 0.01)], [0.95, Vector3.ZERO]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3.ZERO], [0.30, Vector3(-4, 0, 2)], [0.42, Vector3(-34, 0, 6)], [0.74, Vector3(-12, 0, 2)], [0.95, Vector3.ZERO]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3.ZERO], [0.42, Vector3(-34, 0, -6)], [0.74, Vector3(-12, 0, -2)], [0.95, Vector3.ZERO]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3.ZERO], [0.42, Vector3(52, 0, 0)], [0.74, Vector3(20, 0, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3.ZERO], [0.42, Vector3(52, 0, 0)], [0.74, Vector3(20, 0, 0)], [0.95, Vector3.ZERO]]},
+			{"bone": "head", "rot": [[0.0, Vector3.ZERO], [0.18, Vector3(-8, 0, 0)], [0.42, Vector3(10, 0, 0)], [0.95, Vector3.ZERO]]},
+		]},
+		"atk_hakuren": {"len": 1.00, "loop": false, "tracks": [
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-40, 0, -30)], [0.20, Vector3(-96, -38, -128)], [0.32, Vector3(-112, -34, -142)], [0.48, Vector3(-74, 46, -16)], [0.62, Vector3(-58, 58, 16)], [0.80, Vector3(-40, 26, -6)], [1.00, Vector3.ZERO]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-40, 0, 0)], [0.20, Vector3(-74, 0, 0)], [0.32, Vector3(-80, 0, 0)], [0.48, Vector3(-14, 0, 0)], [1.00, Vector3.ZERO]]},
+			{"bone": "hand.R", "rot": [[0.0, Vector3.ZERO], [0.20, Vector3(0, 0, -44)], [0.32, Vector3(0, 0, -52)], [0.48, Vector3(0, 0, 26)], [1.00, Vector3.ZERO]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3.ZERO], [0.20, Vector3(-34, -6, 42)], [0.32, Vector3(-42, -8, 52)], [0.48, Vector3(-24, 6, 64)], [0.80, Vector3(-10, 0, 24)], [1.00, Vector3.ZERO]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3.ZERO], [0.20, Vector3(-30, 0, 0)], [0.48, Vector3(-14, 0, 0)], [1.00, Vector3.ZERO]]},
+			{"bone": "chest", "rot": [[0.0, Vector3.ZERO], [0.20, Vector3(6, -30, 0)], [0.32, Vector3(8, -34, -4)], [0.48, Vector3(8, 30, 4)], [0.64, Vector3(2, 14, 0)], [1.00, Vector3.ZERO]]},
+			{"bone": "hips", "rot": [[0.0, Vector3.ZERO], [0.20, Vector3(0, -18, 0)], [0.32, Vector3(0, -22, 0)], [0.48, Vector3(0, 22, 0)], [1.00, Vector3.ZERO]]},
+			{"bone": "hips", "pos": [[0.0, Vector3.ZERO], [0.20, Vector3(0, -0.04, 0)], [0.48, Vector3(0, -0.07, 0.03)], [0.72, Vector3(0, -0.02, 0.01)], [1.00, Vector3.ZERO]]},
+			{"bone": "head", "rot": [[0.0, Vector3.ZERO], [0.20, Vector3(-4, -16, 0)], [0.48, Vector3(0, 18, 0)], [1.00, Vector3.ZERO]]},
+			{"bone": "thigh.L", "rot": [[0.0, Vector3.ZERO], [0.28, Vector3(-36, 0, 4)], [0.52, Vector3(-16, 0, 2)], [1.00, Vector3.ZERO]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3.ZERO], [0.28, Vector3(34, 0, 0)], [0.52, Vector3(14, 0, 0)], [1.00, Vector3.ZERO]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3.ZERO], [0.28, Vector3(18, 0, -4)], [0.52, Vector3(-8, 0, -2)], [1.00, Vector3.ZERO]]},
 		]},
 		"wall_run": {"len": 0.5, "loop": true, "tracks": [
 			{"bone": "chest", "rot": [[0.0, Vector3(6, 0, -14)], [0.25, Vector3(6, 0, -16)], [0.5, Vector3(6, 0, -14)]]},
@@ -572,6 +582,9 @@ func _biped_clips() -> Dictionary:
 
 func _animate(delta: float, moving: bool, on_floor: bool) -> void:
 	_lock_t = maxf(_lock_t - delta, 0.0)
+	_combo_t = maxf(_combo_t - delta, 0.0)
+	if _combo_t <= 0.0:
+		_combo = 0
 	var speed := Vector2(velocity.x, velocity.z).length()
 	if moving or not on_floor or climbing:
 		_idle_time = 0.0
