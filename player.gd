@@ -205,6 +205,7 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	var skel := _find_skeleton(body)
 	if skel == null:
 		return record
+	_clean_hem_weights(body, skel)
 	_paint(body)
 	record["skel"] = skel
 	record["anim"] = Anim.make_player(body, skel, _biped_clips())
@@ -229,6 +230,74 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	}, skel, "head")
 	record["face"] = face
 	return record
+
+func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
+	# The imported robe's hem band is partly skinned to the legs: 1286 of its hem vertices blend
+	# 45% on average into a thigh, shin or foot bone (up to 94%). Each stride dragged those
+	# vertices along with the leg, which tore the hem into spikes as soon as she ran. The skirt
+	# bones exist for exactly this, so the leg share is dropped and the skirt share takes it over.
+	# A vertex that is not already partly on a skirt bone is left alone, so nothing else moves and
+	# at rest the mesh stays exactly as it was.
+	var skirt: Array[int] = []
+	var legs: Array[int] = []
+	for name in ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]:
+		var i := skel.find_bone(name)
+		if i >= 0:
+			skirt.append(i)
+	for name in ["thigh.L", "thigh.R", "shin.L", "shin.R", "foot.L", "foot.R"]:
+		var i := skel.find_bone(name)
+		if i >= 0:
+			legs.append(i)
+	if skirt.is_empty() or legs.is_empty():
+		return
+	for c in body.find_children("*", "MeshInstance3D", true, false):
+		var mi := c as MeshInstance3D
+		var src := mi.mesh as ArrayMesh
+		if src == null or src.get_surface_count() == 0:
+			continue
+		var out := ArrayMesh.new()
+		var touched := false
+		for s in src.get_surface_count():
+			var arrays := src.surface_get_arrays(s)
+			var bones := arrays[Mesh.ARRAY_BONES] as PackedInt32Array
+			if bones != null and bones.size() > 0:
+				# Packed arrays are passed by reference, so the helper edits this one in place.
+				var weights := arrays[Mesh.ARRAY_WEIGHTS] as PackedFloat32Array
+				if _drop_leg_hem_weights(bones, weights, skirt, legs):
+					arrays[Mesh.ARRAY_WEIGHTS] = weights
+					touched = true
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			out.surface_set_material(s, src.surface_get_material(s))
+		if touched:
+			mi.mesh = out
+
+func _drop_leg_hem_weights(bones: PackedInt32Array, weights: PackedFloat32Array, skirt: Array[int], legs: Array[int]) -> bool:
+	var changed := false
+	var v := 0
+	while v + 3 < bones.size():
+		var on_skirt := 0.0
+		var on_leg := 0.0
+		for k in 4:
+			var b := bones[v + k]
+			if b < 0:
+				continue
+			if skirt.has(b):
+				on_skirt += weights[v + k]
+			elif legs.has(b):
+				on_leg += weights[v + k]
+		if on_skirt > 0.05 and on_leg > 0.05:
+			var total := 0.0
+			for k in 4:
+				var b := bones[v + k]
+				if b >= 0 and legs.has(b):
+					weights[v + k] = 0.0
+				total += weights[v + k]
+			if total > 0.0:
+				for k in 4:
+					weights[v + k] = weights[v + k] / total
+				changed = true
+		v += 4
+	return changed
 
 func _find_skeleton(n: Node) -> Skeleton3D:
 	if n is Skeleton3D:
@@ -392,18 +461,22 @@ func _biped_clips() -> Dictionary:
 			{"bone": "chest", "rot": [[0.0, Vector3(2, 6, 0)], [0.43, Vector3(2, -6, 0)], [0.86, Vector3(2, 6, 0)]]},
 			{"bone": "head", "rot": [[0.0, Vector3(0, -4, 0)], [0.43, Vector3(0, 4, 0)], [0.86, Vector3(0, -4, 0)]]},
 		]},
-		"run": {"len": 0.62, "loop": true, "tracks": [
-			{"bone": "thigh.L", "rot": [[0.0, Vector3(-42, 0, 0)], [0.31, Vector3(36, 0, 0)], [0.62, Vector3(-42, 0, 0)]]},
-			{"bone": "thigh.R", "rot": [[0.0, Vector3(36, 0, 0)], [0.31, Vector3(-42, 0, 0)], [0.62, Vector3(36, 0, 0)]]},
-			{"bone": "shin.L", "rot": [[0.0, Vector3(20, 0, 0)], [0.16, Vector3(78, 0, 0)], [0.4, Vector3(18, 0, 0)], [0.62, Vector3(20, 0, 0)]]},
-			{"bone": "shin.R", "rot": [[0.0, Vector3(56, 0, 0)], [0.31, Vector3(20, 0, 0)], [0.47, Vector3(78, 0, 0)], [0.62, Vector3(56, 0, 0)]]},
-			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(38, 0, 6)], [0.31, Vector3(-34, 0, 6)], [0.62, Vector3(38, 0, 6)]]},
-			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-34, 0, -6)], [0.31, Vector3(38, 0, -6)], [0.62, Vector3(-34, 0, -6)]]},
-			{"bone": "forearm.L", "rot": [[0.0, Vector3(-62, 0, 0)], [0.62, Vector3(-62, 0, 0)]]},
-			{"bone": "forearm.R", "rot": [[0.0, Vector3(-62, 0, 0)], [0.62, Vector3(-62, 0, 0)]]},
-			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.02, 0)], [0.155, Vector3(0, 0.045, 0)], [0.31, Vector3(0, -0.02, 0)], [0.465, Vector3(0, 0.045, 0)], [0.62, Vector3(0, -0.02, 0)]]},
-			{"bone": "chest", "rot": [[0.0, Vector3(9, 8, 0)], [0.31, Vector3(9, -8, 0)], [0.62, Vector3(9, 8, 0)]]},
-			{"bone": "head", "rot": [[0.0, Vector3(-6, -5, 0)], [0.31, Vector3(-6, 5, 0)], [0.62, Vector3(-6, -5, 0)]]},
+		# A kimono reaches her ankles, so the run cannot be the usual knee-to-the-chest sprint: a
+		# 42 degree thigh lift drove her knee straight through the front panel and left the shin
+		# hanging out of the robe at every other phase. The stride is a quick scissor instead - short
+		# steps, a fast 0.54 s cycle, bent elbows - and the skirt keeps covering her legs.
+		"run": {"len": 0.54, "loop": true, "tracks": [
+			{"bone": "thigh.L", "rot": [[0.0, Vector3(-26, 0, 0)], [0.27, Vector3(24, 0, 0)], [0.54, Vector3(-26, 0, 0)]]},
+			{"bone": "thigh.R", "rot": [[0.0, Vector3(24, 0, 0)], [0.27, Vector3(-26, 0, 0)], [0.54, Vector3(24, 0, 0)]]},
+			{"bone": "shin.L", "rot": [[0.0, Vector3(16, 0, 0)], [0.14, Vector3(58, 0, 0)], [0.35, Vector3(20, 0, 0)], [0.54, Vector3(16, 0, 0)]]},
+			{"bone": "shin.R", "rot": [[0.0, Vector3(46, 0, 0)], [0.27, Vector3(16, 0, 0)], [0.41, Vector3(58, 0, 0)], [0.54, Vector3(46, 0, 0)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(27, 0, 4)], [0.27, Vector3(-25, 0, 4)], [0.54, Vector3(27, 0, 4)]]},
+			{"bone": "upper_arm.R", "rot": [[0.0, Vector3(-25, 0, -4)], [0.27, Vector3(27, 0, -4)], [0.54, Vector3(-25, 0, -4)]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3(-52, 0, 0)], [0.54, Vector3(-52, 0, 0)]]},
+			{"bone": "forearm.R", "rot": [[0.0, Vector3(-52, 0, 0)], [0.54, Vector3(-52, 0, 0)]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.012, 0)], [0.135, Vector3(0, 0.022, 0)], [0.27, Vector3(0, -0.012, 0)], [0.405, Vector3(0, 0.022, 0)], [0.54, Vector3(0, -0.012, 0)]]},
+			{"bone": "chest", "rot": [[0.0, Vector3(8, 6, 0)], [0.27, Vector3(8, -6, 0)], [0.54, Vector3(8, 6, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(-5, -4, 0)], [0.27, Vector3(-5, 4, 0)], [0.54, Vector3(-5, -4, 0)]]},
 		]},
 		"jump": {"len": 0.45, "loop": false, "tracks": [
 			{"bone": "thigh.L", "rot": [[0.0, Vector3(-34, 0, 0)], [0.3, Vector3(-14, 0, 0)]]},
