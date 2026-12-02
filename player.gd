@@ -231,53 +231,57 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	record["face"] = face
 	return record
 
+# --- Cloth separation ---------------------------------------------------------------
+# The GLB was welded into one surface: the robe's hip shares vertices with the hands resting
+# against it, the sleeve shares vertices with the chest, and a lining under the hem is skinned
+# to the feet. Shared vertices mean shared weights, so a swinging hand dragged a sheet of hip
+# fabric after it, and every stride threw the foot-weighted lining out through the skirt as
+# needles. The garment pieces are separate in reality, so they are separated here:
+#
+#  - the lining under the hem takes the weights of the cloth it lies against, so it moves with
+#    the skirt instead of the boots;
+#  - the sleeve and cuff cloth is cut loose from the robe along the seam between their bones,
+#    and each side keeps only its own bones, so the arm can no longer pull the dress.
+#
+# Cutting copies the shared vertices; no triangle is moved or removed, so the model at rest is
+# the same shape it was modelled as. The legs are deliberately left welded to the skirt: the
+# hem is one continuous piece of cloth and cutting it there tore the skirt off her shins.
+const CLOTH_ARM_BONES := [
+	"shoulder.L", "upper_arm.L", "forearm.L", "hand.L", "sleeve.L",
+	"shoulder.R", "upper_arm.R", "forearm.R", "hand.R", "sleeve.R",
+]
+const SKIRT_BONES := ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]
+const LIMB_BONES := ["thigh.L", "shin.L", "foot.L", "thigh.R", "shin.R", "foot.R"]
+const LINING_REACH := 0.006    # a lining vertex this close to cloth belongs to that cloth
+const LINING_CELL := 0.006     # spatial bucket size for that search
+const LINING_SHARE := 0.9      # how purely limb-bound a vertex has to be to count as lining
+
 func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
-	# The imported robe's hem band is partly skinned to the legs: 1286 of its hem vertices blend
-	# 45% on average into a thigh, shin or foot bone (up to 94%). Each stride dragged those
-	# vertices along with the leg, which tore the hem into spikes as soon as she ran. The skirt
-	# bones exist for exactly this, so the leg share is dropped and the skirt share takes it over.
-	# A vertex that is not already partly on a skirt bone is left alone, so nothing else moves and
-	# at rest the mesh stays exactly as it was.
-	#
-	# The same import bled the arm into the robe: the robe's hip surface carries up to 88% hand
-	# weight and the hanging sleeve carries hip weight, so a stride pulled a sheet of hip fabric
-	# out after the swinging hand. That one is fixed by shell, see _split_arm_shells().
 	var n := skel.get_bone_count()
+	var arm := PackedByteArray()
 	var skirt := PackedByteArray()
-	var legs := PackedByteArray()
-	var arms := PackedByteArray()
-	var core := PackedByteArray()
+	var limb := PackedByteArray()
+	arm.resize(n)
 	skirt.resize(n)
-	legs.resize(n)
-	arms.resize(n)
-	core.resize(n)
-	var skirt_ids: Array[int] = []
-	for name in ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]:
+	limb.resize(n)
+	var has_arm := false
+	var has_limb := false
+	for name in CLOTH_ARM_BONES:
+		var i := skel.find_bone(name)
+		if i >= 0:
+			arm[i] = 1
+			has_arm = true
+	for name in SKIRT_BONES:
 		var i := skel.find_bone(name)
 		if i >= 0:
 			skirt[i] = 1
-			skirt_ids.append(i)
-	var legs_empty := true
-	for name in ["thigh.L", "thigh.R", "shin.L", "shin.R", "foot.L", "foot.R"]:
+	for name in LIMB_BONES:
 		var i := skel.find_bone(name)
 		if i >= 0:
-			legs[i] = 1
-			legs_empty = false
-	for name in ["hips", "spine", "chest", "neck"]:
-		var i := skel.find_bone(name)
-		if i >= 0:
-			core[i] = 1
-	for name in ["shoulder.L", "shoulder.R", "upper_arm.L", "upper_arm.R", "forearm.L", "forearm.R", "hand.L", "hand.R", "sleeve.L", "sleeve.R"]:
-		var i := skel.find_bone(name)
-		if i >= 0:
-			arms[i] = 1
-	if skirt_ids.is_empty() or legs_empty:
+			limb[i] = 1
+			has_limb = true
+	if not has_arm and not has_limb:
 		return
-	for i in skirt_ids:
-		core[i] = 1
-	for i in legs.size():
-		if legs[i] == 1:
-			core[i] = 1
 	for c in body.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		var src := mi.mesh as ArrayMesh
@@ -288,129 +292,267 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 		for s in src.get_surface_count():
 			var arrays := src.surface_get_arrays(s)
 			var bones := arrays[Mesh.ARRAY_BONES] as PackedInt32Array
-			if bones != null and bones.size() > 0:
-				# Packed arrays are passed by reference, so the helpers edit this one in place.
-				var weights := arrays[Mesh.ARRAY_WEIGHTS] as PackedFloat32Array
-				var dirty := _drop_leg_hem_weights(bones, weights, skirt, legs)
-				var index := arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
-				if index != null and _split_arm_shells(bones, weights, index, arms, core):
-					dirty = true
-				if dirty:
-					arrays[Mesh.ARRAY_WEIGHTS] = weights
+			if bones != null and bones.size() >= 8:
+				# The packed arrays inside this Array are edited in place by the helpers.
+				if _dress_hem_lining(arrays, skirt, limb):
+					touched = true
+				if _disjoint_arm_cloth(arrays, arm, skirt):
 					touched = true
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			out.surface_set_material(s, src.surface_get_material(s))
 		if touched:
 			mi.mesh = out
 
-func _drop_leg_hem_weights(bones: PackedInt32Array, weights: PackedFloat32Array, skirt: PackedByteArray, legs: PackedByteArray) -> bool:
-	var changed := false
-	var v := 0
-	while v + 3 < bones.size():
-		var on_skirt := 0.0
-		var on_leg := 0.0
-		for k in 4:
-			var b := bones[v + k]
-			if b < 0:
-				continue
-			if skirt[b] == 1:
-				on_skirt += weights[v + k]
-			elif legs[b] == 1:
-				on_leg += weights[v + k]
-		if on_skirt > 0.05 and on_leg > 0.05:
-			var total := 0.0
-			for k in 4:
-				var b := bones[v + k]
-				if b >= 0 and legs[b] == 1:
-					weights[v + k] = 0.0
-				total += weights[v + k]
-			if total > 0.0:
-				for k in 4:
-					weights[v + k] = weights[v + k] / total
-				changed = true
-		v += 4
-	return changed
-
-func _split_arm_shells(bones: PackedInt32Array, weights: PackedFloat32Array, index: PackedInt32Array, arms: PackedByteArray, core: PackedByteArray) -> bool:
-	# The import bled the arm bones into the robe's hip and the hips into the hanging sleeve, so
-	# running dragged the hip fabric out after the hand and stretched the sleeve itself. Each
-	# piece of the garment is its own closed shell, welded to the rest only where two shells
-	# overlap, so a shell is either arm cloth or body cloth: a sleeve shell loses every body
-	# bone and a robe shell loses every arm bone. Working per shell keeps the weights coherent
-	# across each piece instead of leaving a hard weight edge somewhere on the hip.
-	if index.size() < 3:
+func _dress_hem_lining(arrays: Array, skirt: PackedByteArray, limb: PackedByteArray) -> bool:
+	# The inside of the hem is a second layer of cloth skinned almost entirely to the feet, and
+	# some hem vertices are half-skinned to the shins. Both make the hem fly out past the boots
+	# when she runs. A limb-bound vertex that lies within a few millimetres of skirt-bound cloth
+	# is that lining, and it takes the cloth's weights; a vertex that already rides the skirt at
+	# all loses its leg share. Nothing else is touched.
+	var src_verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	var bones := arrays[Mesh.ARRAY_BONES] as PackedInt32Array
+	var weights := arrays[Mesh.ARRAY_WEIGHTS] as PackedFloat32Array
+	if src_verts == null or bones == null or weights == null:
 		return false
-	var verts := weights.size() / 4
-	if verts < 8:
+	var verts := src_verts.size()
+	if bones.size() != verts * 4 or weights.size() != verts * 4:
 		return false
-	var parent := PackedInt32Array()
-	parent.resize(verts)
+	var on_skirt := PackedFloat32Array()
+	var on_limb := PackedFloat32Array()
+	on_skirt.resize(verts)
+	on_limb.resize(verts)
+	var any := false
 	for v in verts:
-		parent[v] = v
-	for t in range(0, index.size() - 2, 3):
-		_join(parent, index[t], index[t + 1])
-		_join(parent, index[t + 1], index[t + 2])
-	var counts := PackedInt32Array()
-	var arm_counts := PackedInt32Array()
-	counts.resize(verts)
-	arm_counts.resize(verts)
-	for v in verts:
-		var root := _root(parent, v)
-		counts[root] += 1
-		var on_arm := 0.0
-		var on_core := 0.0
+		var s := 0.0
+		var l := 0.0
 		for k in 4:
 			var b := bones[v * 4 + k]
-			if b < 0:
+			if b < 0 or b >= skirt.size():
 				continue
-			if arms[b] == 1:
-				on_arm += weights[v * 4 + k]
-			elif core[b] == 1:
-				on_core += weights[v * 4 + k]
-		if on_arm > on_core:
-			arm_counts[root] += 1
-	var changed := false
-	for v in verts:
-		var root := _root(parent, v)
-		var frac := float(arm_counts[root]) / maxf(float(counts[root]), 1.0)
-		if frac >= 0.65:
-			changed = _strip_bones(bones, weights, v, core, arms) or changed
-		elif frac <= 0.35:
-			changed = _strip_bones(bones, weights, v, arms, core) or changed
-	return changed
-
-func _strip_bones(bones: PackedInt32Array, weights: PackedFloat32Array, v: int, drop: PackedByteArray, keep: PackedByteArray) -> bool:
-	var kept := 0.0
-	for k in 4:
-		var b := bones[v * 4 + k]
-		if b >= 0 and keep[b] == 1:
-			kept += weights[v * 4 + k]
-	if kept <= 0.0:
-		# Everything this vertex rides on is in the drop set: leave it alone rather than
-		# leave it with no bone at all.
+			if skirt[b] == 1:
+				s += weights[v * 4 + k]
+			elif limb[b] == 1:
+				l += weights[v * 4 + k]
+		on_skirt[v] = s
+		on_limb[v] = l
+		if s > 0.05 or l > LINING_SHARE:
+			any = true
+	if not any:
 		return false
 	var changed := false
-	for k in 4:
-		var b := bones[v * 4 + k]
-		if b >= 0 and drop[b] == 1 and weights[v * 4 + k] > 0.0:
-			weights[v * 4 + k] = 0.0
-			changed = true
-	if changed:
-		for k in 4:
-			weights[v * 4 + k] = weights[v * 4 + k] / kept
+	# Bucket the skirt-bound vertices so the lining can find the cloth it lies on.
+	var cells := {}
+	for v in verts:
+		if on_skirt[v] <= 0.5:
+			continue
+		var key := _cell(src_verts[v])
+		if cells.has(key):
+			(cells[key] as PackedInt32Array).append(v)
+		else:
+			var bucket := PackedInt32Array()
+			bucket.append(v)
+			cells[key] = bucket
+	for v in verts:
+		if on_skirt[v] > 0.05 and on_limb[v] > 0.05:
+			# Half on the cloth, half on the leg: the leg share is dropped, the cloth keeps it.
+			var total := 0.0
+			for k in 4:
+				var b := bones[v * 4 + k]
+				if b >= 0 and b < limb.size() and limb[b] == 1:
+					weights[v * 4 + k] = 0.0
+				total += weights[v * 4 + k]
+			if total > 0.0:
+				for k in 4:
+					weights[v * 4 + k] = weights[v * 4 + k] / total
+				changed = true
+		elif on_limb[v] > LINING_SHARE:
+			var near := _nearest_in_cells(cells, src_verts, src_verts[v], LINING_REACH)
+			if near >= 0:
+				for k in 4:
+					bones[v * 4 + k] = bones[near * 4 + k]
+					weights[v * 4 + k] = weights[near * 4 + k]
+				changed = true
 	return changed
 
-func _root(parent: PackedInt32Array, v: int) -> int:
-	while parent[v] != v:
-		parent[v] = parent[parent[v]]
-		v = parent[v]
-	return v
+func _cell(p: Vector3) -> Vector3i:
+	return Vector3i(floori(p.x / LINING_CELL), floori(p.y / LINING_CELL), floori(p.z / LINING_CELL))
 
-func _join(parent: PackedInt32Array, a: int, b: int) -> void:
-	var ra := _root(parent, a)
-	var rb := _root(parent, b)
-	if ra != rb:
-		parent[rb] = ra
+func _nearest_in_cells(cells: Dictionary, src: PackedVector3Array, at: Vector3, reach: float) -> int:
+	var base := _cell(at)
+	var best := -1
+	var best_d := reach * reach
+	for dx in 3:
+		for dy in 3:
+			for dz in 3:
+				var key := base + Vector3i(dx - 1, dy - 1, dz - 1)
+				if not cells.has(key):
+					continue
+				for i in cells[key] as PackedInt32Array:
+					var d := at.distance_squared_to(src[i])
+					if d < best_d:
+						best_d = d
+						best = i
+	return best
+
+func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteArray) -> bool:
+	var index := arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
+	var src_verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	var bones := arrays[Mesh.ARRAY_BONES] as PackedInt32Array
+	var weights := arrays[Mesh.ARRAY_WEIGHTS] as PackedFloat32Array
+	if index == null or src_verts == null or bones == null or weights == null:
+		return false
+	var verts := src_verts.size()
+	if index.size() < 3 or bones.size() != verts * 4 or weights.size() != verts * 4:
+		return false
+	var tris := index.size() / 3
+	# A vertex is arm cloth when the arm bones outweigh everything else it rides, unless it is
+	# also riding a skirt panel: that is robe fabric that happened to catch a sleeve weight.
+	var is_arm := PackedByteArray()
+	is_arm.resize(verts)
+	var mixed := false
+	for v in verts:
+		var on_arm := 0.0
+		var on_skirt := 0.0
+		var on_rest := 0.0
+		for k in 4:
+			var b := bones[v * 4 + k]
+			var w := weights[v * 4 + k]
+			if b < 0 or b >= arm.size() or w <= 0.0:
+				continue
+			if arm[b] == 1:
+				on_arm += w
+			else:
+				on_rest += w
+			if skirt[b] == 1:
+				on_skirt += w
+		if on_arm > on_rest + 0.0001 and on_skirt < 0.2:
+			is_arm[v] = 1
+			mixed = true
+	if not mixed:
+		return false
+	# A triangle belongs to the piece most of its corners belong to; one with corners in both
+	# pieces stays on the robe, so the robe never loses a triangle.
+	var tri_arm := PackedByteArray()
+	tri_arm.resize(tris)
+	var split := false
+	for t in tris:
+		var n := is_arm[index[t * 3]] + is_arm[index[t * 3 + 1]] + is_arm[index[t * 3 + 2]]
+		if n >= 2:
+			tri_arm[t] = 1
+			split = true
+	if not split:
+		return false
+	# Copy the shared corners once per piece, then bind each copy to that piece's bones.
+	var map := PackedInt32Array()
+	map.resize(verts * 2)
+	map.fill(-1)
+	var from := PackedInt32Array()
+	var label_of := PackedByteArray()
+	var count := 0
+	for t in tris:
+		var l := tri_arm[t]
+		for k in 3:
+			var v := index[t * 3 + k]
+			var key := v * 2 + l
+			if map[key] < 0:
+				map[key] = count
+				from.append(v)
+				label_of.append(l)
+				count += 1
+	if count == verts:
+		return false
+	var nv := PackedVector3Array()
+	nv.resize(count)
+	for i in count:
+		nv[i] = src_verts[from[i]]
+	var normals_present := arrays[Mesh.ARRAY_NORMAL] is PackedVector3Array
+	var tangents_present := arrays[Mesh.ARRAY_TANGENT] is PackedFloat32Array
+	var colors_present := arrays[Mesh.ARRAY_COLOR] is PackedColorArray
+	var uv_present := arrays[Mesh.ARRAY_TEX_UV] is PackedVector2Array
+	var uv2_present := arrays[Mesh.ARRAY_TEX_UV2] is PackedVector2Array
+	var src_n := PackedVector3Array()
+	var src_t := PackedFloat32Array()
+	var src_c := PackedColorArray()
+	var src_uv := PackedVector2Array()
+	var src_uv2 := PackedVector2Array()
+	var nn := PackedVector3Array()
+	var nt := PackedFloat32Array()
+	var nc := PackedColorArray()
+	var nuv := PackedVector2Array()
+	var nuv2 := PackedVector2Array()
+	if normals_present:
+		src_n = arrays[Mesh.ARRAY_NORMAL]
+		nn.resize(count)
+	if tangents_present:
+		src_t = arrays[Mesh.ARRAY_TANGENT]
+		nt.resize(count * 4)
+	if colors_present:
+		src_c = arrays[Mesh.ARRAY_COLOR]
+		nc.resize(count)
+	if uv_present:
+		src_uv = arrays[Mesh.ARRAY_TEX_UV]
+		nuv.resize(count)
+	if uv2_present:
+		src_uv2 = arrays[Mesh.ARRAY_TEX_UV2]
+		nuv2.resize(count)
+	var nb := PackedInt32Array()
+	nb.resize(count * 4)
+	var nw := PackedFloat32Array()
+	nw.resize(count * 4)
+	for i in count:
+		var v := from[i]
+		if normals_present:
+			nn[i] = src_n[v]
+		if tangents_present:
+			for k in 4:
+				nt[i * 4 + k] = src_t[v * 4 + k]
+		if colors_present:
+			nc[i] = src_c[v]
+		if uv_present:
+			nuv[i] = src_uv[v]
+		if uv2_present:
+			nuv2[i] = src_uv2[v]
+		# An arm copy keeps the arm bones, a robe copy keeps everything else. That is what stops
+		# a hand from dragging the hip it was welded to.
+		var keep := 0.0
+		for k in 4:
+			var b := bones[v * 4 + k]
+			var w := weights[v * 4 + k]
+			nb[i * 4 + k] = b
+			var mismatched := b >= 0 and b < arm.size() and (arm[b] == 1) != (label_of[i] == 1)
+			if mismatched:
+				nw[i * 4 + k] = 0.0
+			else:
+				nw[i * 4 + k] = w
+				keep += w
+		if keep <= 0.0:
+			# No bone of its own piece: leave the weights as they were rather than unskinned.
+			for k in 4:
+				nw[i * 4 + k] = weights[v * 4 + k]
+		else:
+			for k in 4:
+				nw[i * 4 + k] = nw[i * 4 + k] / keep
+	var ni := PackedInt32Array()
+	ni.resize(index.size())
+	for t in tris:
+		var l := tri_arm[t]
+		for k in 3:
+			ni[t * 3 + k] = map[index[t * 3 + k] * 2 + l]
+	arrays[Mesh.ARRAY_VERTEX] = nv
+	if normals_present:
+		arrays[Mesh.ARRAY_NORMAL] = nn
+	if tangents_present:
+		arrays[Mesh.ARRAY_TANGENT] = nt
+	if colors_present:
+		arrays[Mesh.ARRAY_COLOR] = nc
+	if uv_present:
+		arrays[Mesh.ARRAY_TEX_UV] = nuv
+	if uv2_present:
+		arrays[Mesh.ARRAY_TEX_UV2] = nuv2
+	arrays[Mesh.ARRAY_BONES] = nb
+	arrays[Mesh.ARRAY_WEIGHTS] = nw
+	arrays[Mesh.ARRAY_INDEX] = ni
+	return true
 
 func _find_skeleton(n: Node) -> Skeleton3D:
 	if n is Skeleton3D:
