@@ -122,7 +122,7 @@ func _ready() -> void:
 	pivot.position.y = 1.4
 	add_child(pivot)
 	var cam := Camera3D.new()
-	cam.position.z = 5.0
+	cam.position.z = 3.7
 	cam.fov = 60.0
 	pivot.add_child(cam)
 
@@ -241,7 +241,9 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 #  - the lining under the hem takes the weights of the cloth it lies against, so it moves with
 #    the skirt instead of the boots;
 #  - the sleeve and cuff cloth is cut loose from the robe along the seam between their bones,
-#    and each side keeps only its own bones, so the arm can no longer pull the dress.
+#    and each side keeps only its own bones, so the arm can no longer pull the dress;
+#  - the cut seam is then re-sewn with a strip of cloth that only spans the seam, and the open
+#    sleeve/armhole edges are capped, so the armpit stays closed instead of showing through.
 #
 # Cutting copies the shared vertices; no triangle is moved or removed, so the model at rest is
 # the same shape it was modelled as. The legs are deliberately left welded to the skirt: the
@@ -297,6 +299,8 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 				if _dress_hem_lining(arrays, skirt, limb):
 					touched = true
 				if _disjoint_arm_cloth(arrays, arm, skirt):
+					touched = true
+				if _seal_armpit_holes(arrays):
 					touched = true
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			out.surface_set_material(s, src.surface_get_material(s))
@@ -532,12 +536,15 @@ func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteA
 		else:
 			for k in 4:
 				nw[i * 4 + k] = nw[i * 4 + k] / keep
+	var band := _seam_band(_seam_edges(index, tri_arm, tris, is_arm), map)
 	var ni := PackedInt32Array()
-	ni.resize(index.size())
+	ni.resize(index.size() + band.size())
 	for t in tris:
 		var l := tri_arm[t]
 		for k in 3:
 			ni[t * 3 + k] = map[index[t * 3 + k] * 2 + l]
+	for i in band.size():
+		ni[index.size() + i] = band[i]
 	arrays[Mesh.ARRAY_VERTEX] = nv
 	if normals_present:
 		arrays[Mesh.ARRAY_NORMAL] = nn
@@ -552,6 +559,140 @@ func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteA
 	arrays[Mesh.ARRAY_BONES] = nb
 	arrays[Mesh.ARRAY_WEIGHTS] = nw
 	arrays[Mesh.ARRAY_INDEX] = ni
+	return true
+
+func _seam_edges(index: PackedInt32Array, tri_arm: PackedByteArray, tris: int, is_arm: PackedByteArray) -> Array:
+	# Edges with a sleeve triangle on one side and a robe triangle on the other: the stitch line
+	# the split just opened. Each vertex already exists twice, once bound to each piece. Every arm
+	# triangle has an arm corner on each of its edges, so skipping edges with no arm corner keeps
+	# the scan off the rest of the body without missing a seam.
+	var open := {}
+	var seam := []
+	for t in tris:
+		for e in 3:
+			var a := index[t * 3 + e]
+			var b := index[t * 3 + (e + 1) % 3]
+			if is_arm[a] == 0 and is_arm[b] == 0:
+				continue
+			var key := Vector2i(mini(a, b), maxi(a, b))
+			if open.has(key):
+				if open[key] != tri_arm[t]:
+					seam.append(key)
+				open.erase(key)
+			else:
+				open[key] = tri_arm[t]
+	return seam
+
+func _seam_band(seam: Array, map: PackedInt32Array) -> PackedInt32Array:
+	# Zero-width cloth across the sleeve/robe seam: the two pieces keep their own weights, so the
+	# strip is the only thing that stretches when the arm moves, and the surface stays continuous.
+	# Both windings are emitted because a strip that has no area at rest shows its facing only once
+	# the seam opens, and which way it opens depends on the pose.
+	var band := PackedInt32Array()
+	for key in seam:
+		var v0: int = key.x
+		var v1: int = key.y
+		var r0 := map[v0 * 2]
+		var r1 := map[v1 * 2]
+		var a0 := map[v0 * 2 + 1]
+		var a1 := map[v1 * 2 + 1]
+		if r0 < 0 or r1 < 0 or a0 < 0 or a1 < 0:
+			continue
+		band.append(r0); band.append(r1); band.append(a1)
+		band.append(r0); band.append(a1); band.append(a0)
+		band.append(r0); band.append(a1); band.append(r1)
+		band.append(r0); band.append(a0); band.append(a1)
+	return band
+
+# --- Armpit seal ----------------------------------------------------------------
+# The sleeve is a shell that meets the robe only along the armhole seam, and the robe is hollow:
+# there is no body inside it, so a slit under the shoulder looks straight through the character.
+# After the split the seam is bridged, but the model also arrives with a few unsewn openings
+# around the armhole, and those are capped here with a fan of cloth. The caps sit inside the
+# garment, so they are only ever seen as lining.
+const ARMPIT_X := 0.05       # wider than this from the spine is shoulder, not neckline
+const ARMPIT_Y0 := -0.06     # between these heights: above the cuff, below the jaw
+const ARMPIT_Y1 := 0.13
+const ARMPIT_MIN_LOOP := 6   # ignore slivers and a single missing triangle
+
+func _seal_armpit_holes(arrays: Array) -> bool:
+	var index := arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
+	var verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	if index == null or verts == null or index.size() < 9:
+		return false
+	var tris := index.size() / 3
+	# Only the shoulder band is scanned (with a margin), otherwise this walks every edge on the
+	# body to find a handful of holes.
+	var near := PackedByteArray()
+	near.resize(verts.size())
+	for v in verts.size():
+		var p := verts[v]
+		if absf(p.x) > 0.02 and p.y > ARMPIT_Y0 - 0.05 and p.y < ARMPIT_Y1 + 0.05:
+			near[v] = 1
+	var count := {}
+	for t in tris:
+		for e in 3:
+			var a := index[t * 3 + e]
+			var b := index[t * 3 + (e + 1) % 3]
+			if a < 0 or b < 0 or a >= verts.size() or b >= verts.size():
+				continue
+			if near[a] == 0 and near[b] == 0:
+				continue
+			var key := Vector2i(mini(a, b), maxi(a, b))
+			count[key] = count.get(key, 0) + 1
+	var adj := {}
+	for key in count:
+		if count[key] != 1:
+			continue
+		if not adj.has(key.x):
+			adj[key.x] = []
+		if not adj.has(key.y):
+			adj[key.y] = []
+		(adj[key.x] as Array).append(key.y)
+		(adj[key.y] as Array).append(key.x)
+	var seen := {}
+	var extra := PackedInt32Array()
+	for start in adj:
+		if seen.has(start):
+			continue
+		var loop: Array = []
+		var prev := -1
+		var cur: int = start
+		var closed := false
+		while true:
+			seen[cur] = true
+			loop.append(cur)
+			var ring: Array = adj[cur]
+			if ring.size() != 2:
+				break
+			var nxt: int = ring[0] if ring[0] != prev else ring[1]
+			if nxt == start:
+				closed = loop.size() >= ARMPIT_MIN_LOOP
+				break
+			if seen.has(nxt):
+				break
+			prev = cur
+			cur = nxt
+		if not closed:
+			continue
+		var inside := true
+		for v in loop:
+			var p := verts[v]
+			if absf(p.x) < ARMPIT_X or p.y < ARMPIT_Y0 or p.y > ARMPIT_Y1:
+				inside = false
+				break
+		if not inside:
+			continue
+		# A fan from one rim vertex: no new vertices, so the cap inherits the rim's skin and UVs.
+		for i in range(1, loop.size() - 1):
+			extra.append(loop[0]); extra.append(loop[i]); extra.append(loop[i + 1])
+		for i in range(1, loop.size() - 1):
+			extra.append(loop[0]); extra.append(loop[i + 1]); extra.append(loop[i])
+	if extra.is_empty():
+		return false
+	var out := index.duplicate()
+	out.append_array(extra)
+	arrays[Mesh.ARRAY_INDEX] = out
 	return true
 
 func _find_skeleton(n: Node) -> Skeleton3D:
