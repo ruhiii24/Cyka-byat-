@@ -238,18 +238,46 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 	# bones exist for exactly this, so the leg share is dropped and the skirt share takes it over.
 	# A vertex that is not already partly on a skirt bone is left alone, so nothing else moves and
 	# at rest the mesh stays exactly as it was.
-	var skirt: Array[int] = []
-	var legs: Array[int] = []
+	#
+	# The same import bled the arm into the robe: the robe's hip surface carries up to 88% hand
+	# weight and the hanging sleeve carries hip weight, so a stride pulled a sheet of hip fabric
+	# out after the swinging hand. That one is fixed by shell, see _split_arm_shells().
+	var n := skel.get_bone_count()
+	var skirt := PackedByteArray()
+	var legs := PackedByteArray()
+	var arms := PackedByteArray()
+	var core := PackedByteArray()
+	skirt.resize(n)
+	legs.resize(n)
+	arms.resize(n)
+	core.resize(n)
+	var skirt_ids: Array[int] = []
 	for name in ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]:
 		var i := skel.find_bone(name)
 		if i >= 0:
-			skirt.append(i)
+			skirt[i] = 1
+			skirt_ids.append(i)
+	var legs_empty := true
 	for name in ["thigh.L", "thigh.R", "shin.L", "shin.R", "foot.L", "foot.R"]:
 		var i := skel.find_bone(name)
 		if i >= 0:
-			legs.append(i)
-	if skirt.is_empty() or legs.is_empty():
+			legs[i] = 1
+			legs_empty = false
+	for name in ["hips", "spine", "chest", "neck"]:
+		var i := skel.find_bone(name)
+		if i >= 0:
+			core[i] = 1
+	for name in ["shoulder.L", "shoulder.R", "upper_arm.L", "upper_arm.R", "forearm.L", "forearm.R", "hand.L", "hand.R", "sleeve.L", "sleeve.R"]:
+		var i := skel.find_bone(name)
+		if i >= 0:
+			arms[i] = 1
+	if skirt_ids.is_empty() or legs_empty:
 		return
+	for i in skirt_ids:
+		core[i] = 1
+	for i in legs.size():
+		if legs[i] == 1:
+			core[i] = 1
 	for c in body.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		var src := mi.mesh as ArrayMesh
@@ -261,9 +289,13 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 			var arrays := src.surface_get_arrays(s)
 			var bones := arrays[Mesh.ARRAY_BONES] as PackedInt32Array
 			if bones != null and bones.size() > 0:
-				# Packed arrays are passed by reference, so the helper edits this one in place.
+				# Packed arrays are passed by reference, so the helpers edit this one in place.
 				var weights := arrays[Mesh.ARRAY_WEIGHTS] as PackedFloat32Array
-				if _drop_leg_hem_weights(bones, weights, skirt, legs):
+				var dirty := _drop_leg_hem_weights(bones, weights, skirt, legs)
+				var index := arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
+				if index != null and _split_arm_shells(bones, weights, index, arms, core):
+					dirty = true
+				if dirty:
 					arrays[Mesh.ARRAY_WEIGHTS] = weights
 					touched = true
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -271,7 +303,7 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 		if touched:
 			mi.mesh = out
 
-func _drop_leg_hem_weights(bones: PackedInt32Array, weights: PackedFloat32Array, skirt: Array[int], legs: Array[int]) -> bool:
+func _drop_leg_hem_weights(bones: PackedInt32Array, weights: PackedFloat32Array, skirt: PackedByteArray, legs: PackedByteArray) -> bool:
 	var changed := false
 	var v := 0
 	while v + 3 < bones.size():
@@ -281,15 +313,15 @@ func _drop_leg_hem_weights(bones: PackedInt32Array, weights: PackedFloat32Array,
 			var b := bones[v + k]
 			if b < 0:
 				continue
-			if skirt.has(b):
+			if skirt[b] == 1:
 				on_skirt += weights[v + k]
-			elif legs.has(b):
+			elif legs[b] == 1:
 				on_leg += weights[v + k]
 		if on_skirt > 0.05 and on_leg > 0.05:
 			var total := 0.0
 			for k in 4:
 				var b := bones[v + k]
-				if b >= 0 and legs.has(b):
+				if b >= 0 and legs[b] == 1:
 					weights[v + k] = 0.0
 				total += weights[v + k]
 			if total > 0.0:
@@ -298,6 +330,87 @@ func _drop_leg_hem_weights(bones: PackedInt32Array, weights: PackedFloat32Array,
 				changed = true
 		v += 4
 	return changed
+
+func _split_arm_shells(bones: PackedInt32Array, weights: PackedFloat32Array, index: PackedInt32Array, arms: PackedByteArray, core: PackedByteArray) -> bool:
+	# The import bled the arm bones into the robe's hip and the hips into the hanging sleeve, so
+	# running dragged the hip fabric out after the hand and stretched the sleeve itself. Each
+	# piece of the garment is its own closed shell, welded to the rest only where two shells
+	# overlap, so a shell is either arm cloth or body cloth: a sleeve shell loses every body
+	# bone and a robe shell loses every arm bone. Working per shell keeps the weights coherent
+	# across each piece instead of leaving a hard weight edge somewhere on the hip.
+	if index.size() < 3:
+		return false
+	var verts := weights.size() / 4
+	if verts < 8:
+		return false
+	var parent := PackedInt32Array()
+	parent.resize(verts)
+	for v in verts:
+		parent[v] = v
+	for t in range(0, index.size() - 2, 3):
+		_join(parent, index[t], index[t + 1])
+		_join(parent, index[t + 1], index[t + 2])
+	var counts := PackedInt32Array()
+	var arm_counts := PackedInt32Array()
+	counts.resize(verts)
+	arm_counts.resize(verts)
+	for v in verts:
+		var root := _root(parent, v)
+		counts[root] += 1
+		var on_arm := 0.0
+		var on_core := 0.0
+		for k in 4:
+			var b := bones[v * 4 + k]
+			if b < 0:
+				continue
+			if arms[b] == 1:
+				on_arm += weights[v * 4 + k]
+			elif core[b] == 1:
+				on_core += weights[v * 4 + k]
+		if on_arm > on_core:
+			arm_counts[root] += 1
+	var changed := false
+	for v in verts:
+		var root := _root(parent, v)
+		var frac := float(arm_counts[root]) / maxf(float(counts[root]), 1.0)
+		if frac >= 0.65:
+			changed = _strip_bones(bones, weights, v, core, arms) or changed
+		elif frac <= 0.35:
+			changed = _strip_bones(bones, weights, v, arms, core) or changed
+	return changed
+
+func _strip_bones(bones: PackedInt32Array, weights: PackedFloat32Array, v: int, drop: PackedByteArray, keep: PackedByteArray) -> bool:
+	var kept := 0.0
+	for k in 4:
+		var b := bones[v * 4 + k]
+		if b >= 0 and keep[b] == 1:
+			kept += weights[v * 4 + k]
+	if kept <= 0.0:
+		# Everything this vertex rides on is in the drop set: leave it alone rather than
+		# leave it with no bone at all.
+		return false
+	var changed := false
+	for k in 4:
+		var b := bones[v * 4 + k]
+		if b >= 0 and drop[b] == 1 and weights[v * 4 + k] > 0.0:
+			weights[v * 4 + k] = 0.0
+			changed = true
+	if changed:
+		for k in 4:
+			weights[v * 4 + k] = weights[v * 4 + k] / kept
+	return changed
+
+func _root(parent: PackedInt32Array, v: int) -> int:
+	while parent[v] != v:
+		parent[v] = parent[parent[v]]
+		v = parent[v]
+	return v
+
+func _join(parent: PackedInt32Array, a: int, b: int) -> void:
+	var ra := _root(parent, a)
+	var rb := _root(parent, b)
+	if ra != rb:
+		parent[rb] = ra
 
 func _find_skeleton(n: Node) -> Skeleton3D:
 	if n is Skeleton3D:
