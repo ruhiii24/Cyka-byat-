@@ -242,8 +242,9 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 #    the skirt instead of the boots;
 #  - the sleeve and cuff cloth is cut loose from the robe along the seam between their bones,
 #    and each side keeps only its own bones, so the arm can no longer pull the dress;
-#  - the cut seam is then re-sewn with a strip of cloth that only spans the seam, and the open
-#    sleeve/armhole edges are capped, so the armpit stays closed instead of showing through.
+#  - the garment seam (armhole and the sleeve's inner edge) is sewn shut again by giving both
+#    copies there the same weights, so it cannot open and there is nothing to stretch across it;
+#    the open armhole edges are capped, so the armpit stays closed instead of showing through.
 #
 # Cutting copies the shared vertices; no triangle is moved or removed, so the model at rest is
 # the same shape it was modelled as. The legs are deliberately left welded to the skirt: the
@@ -254,6 +255,13 @@ const CLOTH_ARM_BONES := [
 ]
 const SKIRT_BONES := ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]
 const LIMB_BONES := ["thigh.L", "shin.L", "foot.L", "thigh.R", "shin.R", "foot.R"]
+# The hand and forearm cloth lies against the robe at rest. Pulling it away from the hip cloth
+# hard leaves a triangle bridging a hand that swings a quarter of a metre and a hip that does not,
+# which is the stretched sheet under her hands. Those vertices keep the weights the model gave
+# them, so that corner is not torn; only the sleeve itself is separated.
+const SOFT_BONES := ["hand.L", "forearm.L", "hand.R", "forearm.R"]
+# The boundary is closed again: both copies of a seam vertex take the robe's weights, so the cut
+# line follows the body and the sleeve's own cloth is what moves with the arm.
 const LINING_REACH := 0.006    # a lining vertex this close to cloth belongs to that cloth
 const LINING_CELL := 0.006     # spatial bucket size for that search
 const LINING_SHARE := 0.9      # how purely limb-bound a vertex has to be to count as lining
@@ -263,9 +271,11 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 	var arm := PackedByteArray()
 	var skirt := PackedByteArray()
 	var limb := PackedByteArray()
+	var soft := PackedByteArray()
 	arm.resize(n)
 	skirt.resize(n)
 	limb.resize(n)
+	soft.resize(n)
 	var has_arm := false
 	var has_limb := false
 	for name in CLOTH_ARM_BONES:
@@ -282,6 +292,10 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 		if i >= 0:
 			limb[i] = 1
 			has_limb = true
+	for name in SOFT_BONES:
+		var i := skel.find_bone(name)
+		if i >= 0:
+			soft[i] = 1
 	if not has_arm and not has_limb:
 		return
 	for c in body.find_children("*", "MeshInstance3D", true, false):
@@ -298,7 +312,7 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 				# The packed arrays inside this Array are edited in place by the helpers.
 				if _dress_hem_lining(arrays, skirt, limb):
 					touched = true
-				if _disjoint_arm_cloth(arrays, arm, skirt):
+				if _disjoint_arm_cloth(arrays, arm, skirt, soft):
 					touched = true
 				if _seal_armpit_holes(arrays):
 					touched = true
@@ -398,7 +412,7 @@ func _nearest_in_cells(cells: Dictionary, src: PackedVector3Array, at: Vector3, 
 						best = i
 	return best
 
-func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteArray) -> bool:
+func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteArray, soft_bones: PackedByteArray) -> bool:
 	var index := arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
 	var src_verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
 	var bones := arrays[Mesh.ARRAY_BONES] as PackedInt32Array
@@ -434,6 +448,28 @@ func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteA
 			mixed = true
 	if not mixed:
 		return false
+	# Vertices riding the hand or forearm keep their own weights on both copies.
+	var soft := PackedByteArray()
+	soft.resize(verts)
+	for v in verts:
+		var on_soft := 0.0
+		for k in 4:
+			var b := bones[v * 4 + k]
+			if b >= 0 and b < soft_bones.size() and soft_bones[b] == 1:
+				on_soft += weights[v * 4 + k]
+		soft[v] = 1 if on_soft > 0.5 else 0
+	# ...and the two rings around that cloth, so the weights only change out in the sleeve. A hard
+	# change next to a vertex that still rides the hand is what tore there.
+	for _pass in 2:
+		var next := soft.duplicate()
+		for t in tris:
+			var riding := soft[index[t * 3]] + soft[index[t * 3 + 1]] + soft[index[t * 3 + 2]]
+			if riding == 0 or riding == 3:
+				continue
+			next[index[t * 3]] = 1
+			next[index[t * 3 + 1]] = 1
+			next[index[t * 3 + 2]] = 1
+		soft = next
 	# A triangle belongs to the piece most of its corners belong to; one with corners in both
 	# pieces stays on the robe, so the robe never loses a triangle.
 	var tri_arm := PackedByteArray()
@@ -503,6 +539,8 @@ func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteA
 	nb.resize(count * 4)
 	var nw := PackedFloat32Array()
 	nw.resize(count * 4)
+	var has_weights := PackedByteArray()
+	has_weights.resize(count)
 	for i in count:
 		var v := from[i]
 		if normals_present:
@@ -523,28 +561,37 @@ func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteA
 			var b := bones[v * 4 + k]
 			var w := weights[v * 4 + k]
 			nb[i * 4 + k] = b
-			var mismatched := b >= 0 and b < arm.size() and (arm[b] == 1) != (label_of[i] == 1)
+			var mismatched := soft[v] == 0 and b >= 0 and b < arm.size() and (arm[b] == 1) != (label_of[i] == 1)
 			if mismatched:
 				nw[i * 4 + k] = 0.0
 			else:
 				nw[i * 4 + k] = w
 				keep += w
-		if keep <= 0.0:
-			# No bone of its own piece: leave the weights as they were rather than unskinned.
-			for k in 4:
-				nw[i * 4 + k] = weights[v * 4 + k]
-		else:
+		if keep > 0.0:
 			for k in 4:
 				nw[i * 4 + k] = nw[i * 4 + k] / keep
-	var band := _seam_band(_seam_edges(index, tri_arm, tris, is_arm), map)
+			has_weights[i] = 1
+		else:
+			# No bone of its own piece yet. Fixed up per triangle below, so it never ends up
+			# unskinned and never reaches for the other piece's bones.
+			for k in 4:
+				nw[i * 4 + k] = weights[v * 4 + k]
+	_coherent_corners(nb, nw, has_weights, index, tri_arm, tris, map)
+	var seam := _seam_edges(index, tri_arm, tris, is_arm)
 	var ni := PackedInt32Array()
-	ni.resize(index.size() + band.size())
+	ni.resize(index.size())
 	for t in tris:
 		var l := tri_arm[t]
 		for k in 3:
 			ni[t * 3 + k] = map[index[t * 3 + k] * 2 + l]
-	for i in band.size():
-		ni[index.size() + i] = band[i]
+	# Both copies of every seam vertex take the robe side's weights, so the cut line is shut again
+	# and moves with the body: no strip of cloth spans a gap, and no sleeve weight drags the hip
+	# cloth. Only this one vertex ring is shared; everything behind it keeps its own bones.
+	for key in seam:
+		if soft[key.x] == 1 or soft[key.y] == 1:
+			continue
+		_weld_seam(nb, nw, map, key.x)
+		_weld_seam(nb, nw, map, key.y)
 	arrays[Mesh.ARRAY_VERTEX] = nv
 	if normals_present:
 		arrays[Mesh.ARRAY_NORMAL] = nn
@@ -560,6 +607,31 @@ func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteA
 	arrays[Mesh.ARRAY_WEIGHTS] = nw
 	arrays[Mesh.ARRAY_INDEX] = ni
 	return true
+
+func _coherent_corners(bones: PackedInt32Array, weights: PackedFloat32Array, has_weights: PackedByteArray, index: PackedInt32Array, tri_arm: PackedByteArray, tris: int, map: PackedInt32Array) -> void:
+	# A triangle can be mostly one piece while one corner rides only the other: the cuff sharing a
+	# corner with the hip, for instance. That corner then follows the wrong half, and the triangle
+	# it belongs to is pulled across her whole body as she runs. Such a corner takes the weights
+	# of the triangle's other corners instead, so each triangle moves as a single piece.
+	for t in tris:
+		var l := tri_arm[t]
+		var c0 := map[index[t * 3] * 2 + l]
+		var c1 := map[index[t * 3 + 1] * 2 + l]
+		var c2 := map[index[t * 3 + 2] * 2 + l]
+		var corners := [c0, c1, c2]
+		for a in 3:
+			var dst: int = corners[a]
+			if dst < 0 or has_weights[dst] == 1:
+				continue
+			for b in 3:
+				var src: int = corners[b]
+				if b == a or src < 0 or has_weights[src] == 0:
+					continue
+				for k in 4:
+					bones[dst * 4 + k] = bones[src * 4 + k]
+					weights[dst * 4 + k] = weights[src * 4 + k]
+				has_weights[dst] = 1
+				break
 
 func _seam_edges(index: PackedInt32Array, tri_arm: PackedByteArray, tris: int, is_arm: PackedByteArray) -> Array:
 	# Edges with a sleeve triangle on one side and a robe triangle on the other: the stitch line
@@ -583,31 +655,22 @@ func _seam_edges(index: PackedInt32Array, tri_arm: PackedByteArray, tris: int, i
 				open[key] = tri_arm[t]
 	return seam
 
-func _seam_band(seam: Array, map: PackedInt32Array) -> PackedInt32Array:
-	# Zero-width cloth across the sleeve/robe seam: the two pieces keep their own weights, so the
-	# strip is the only thing that stretches when the arm moves, and the surface stays continuous.
-	# Both windings are emitted because a strip that has no area at rest shows its facing only once
-	# the seam opens, and which way it opens depends on the pose.
-	var band := PackedInt32Array()
-	for key in seam:
-		var v0: int = key.x
-		var v1: int = key.y
-		var r0 := map[v0 * 2]
-		var r1 := map[v1 * 2]
-		var a0 := map[v0 * 2 + 1]
-		var a1 := map[v1 * 2 + 1]
-		if r0 < 0 or r1 < 0 or a0 < 0 or a1 < 0:
-			continue
-		band.append(r0); band.append(r1); band.append(a1)
-		band.append(r0); band.append(a1); band.append(a0)
-		band.append(r0); band.append(a1); band.append(r1)
-		band.append(r0); band.append(a0); band.append(a1)
-	return band
+func _weld_seam(bones: PackedInt32Array, weights: PackedFloat32Array, map: PackedInt32Array, v: int) -> void:
+	# The two copies of a seam vertex move as a single point, so the split boundary cannot open
+	# and nothing has to stretch across it. The robe copy's weights are the ones both take: the
+	# sleeve's own cloth is what follows the arm, never the skirt.
+	var src := map[v * 2]
+	var dst := map[v * 2 + 1]
+	if src < 0 or dst < 0:
+		return
+	for k in 4:
+		bones[dst * 4 + k] = bones[src * 4 + k]
+		weights[dst * 4 + k] = weights[src * 4 + k]
 
 # --- Armpit seal ----------------------------------------------------------------
 # The sleeve is a shell that meets the robe only along the armhole seam, and the robe is hollow:
 # there is no body inside it, so a slit under the shoulder looks straight through the character.
-# After the split the seam is bridged, but the model also arrives with a few unsewn openings
+# After the split the seam is welded, but the model also arrives with a few unsewn openings
 # around the armhole, and those are capped here with a fan of cloth. The caps sit inside the
 # garment, so they are only ever seen as lining.
 const ARMPIT_X := 0.05       # wider than this from the spine is shoulder, not neckline
