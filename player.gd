@@ -255,11 +255,12 @@ const CLOTH_ARM_BONES := [
 ]
 const SKIRT_BONES := ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]
 const LIMB_BONES := ["thigh.L", "shin.L", "foot.L", "thigh.R", "shin.R", "foot.R"]
-# The hand and forearm cloth lies against the robe at rest. Pulling it away from the hip cloth
-# hard leaves a triangle bridging a hand that swings a quarter of a metre and a hip that does not,
-# which is the stretched sheet under her hands. Those vertices keep the weights the model gave
-# them, so that corner is not torn; only the sleeve itself is separated.
-const SOFT_BONES := ["hand.L", "forearm.L", "hand.R", "forearm.R"]
+# The hand and forearm cloth lies against the robe at rest, and the hand swings most of a metre
+# across the run cycle. Sewing that boundary back together ties the hand's cloth to the hips', so
+# the seam is left open for these rings around the hands: the pieces slide over each other there
+# instead of one dragging the other.
+const HAND_BONES := ["hand.L", "forearm.L", "hand.R", "forearm.R"]
+const HAND_RINGS := 6          # rings of cloth around the hands left unsewn, see _weld_seam
 # The boundary is closed again: both copies of a seam vertex take the robe's weights, so the cut
 # line follows the body and the sleeve's own cloth is what moves with the arm.
 const LINING_REACH := 0.006    # a lining vertex this close to cloth belongs to that cloth
@@ -271,11 +272,11 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 	var arm := PackedByteArray()
 	var skirt := PackedByteArray()
 	var limb := PackedByteArray()
-	var soft := PackedByteArray()
+	var hands := PackedByteArray()
 	arm.resize(n)
 	skirt.resize(n)
 	limb.resize(n)
-	soft.resize(n)
+	hands.resize(n)
 	var has_arm := false
 	var has_limb := false
 	for name in CLOTH_ARM_BONES:
@@ -292,10 +293,10 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 		if i >= 0:
 			limb[i] = 1
 			has_limb = true
-	for name in SOFT_BONES:
+	for name in HAND_BONES:
 		var i := skel.find_bone(name)
 		if i >= 0:
-			soft[i] = 1
+			hands[i] = 1
 	if not has_arm and not has_limb:
 		return
 	for c in body.find_children("*", "MeshInstance3D", true, false):
@@ -312,7 +313,7 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 				# The packed arrays inside this Array are edited in place by the helpers.
 				if _dress_hem_lining(arrays, skirt, limb):
 					touched = true
-				if _disjoint_arm_cloth(arrays, arm, skirt, soft):
+				if _disjoint_arm_cloth(arrays, arm, skirt, hands):
 					touched = true
 				if _seal_armpit_holes(arrays):
 					touched = true
@@ -412,7 +413,7 @@ func _nearest_in_cells(cells: Dictionary, src: PackedVector3Array, at: Vector3, 
 						best = i
 	return best
 
-func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteArray, soft_bones: PackedByteArray) -> bool:
+func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteArray, hand_bones: PackedByteArray) -> bool:
 	var index := arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
 	var src_verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
 	var bones := arrays[Mesh.ARRAY_BONES] as PackedInt32Array
@@ -448,28 +449,33 @@ func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteA
 			mixed = true
 	if not mixed:
 		return false
-	# Vertices riding the hand or forearm keep their own weights on both copies.
-	var soft := PackedByteArray()
-	soft.resize(verts)
+	# How many rings of cloth sit between this vertex and the hand: 0 on the hand cloth itself,
+	# HAND_RINGS out in the sleeve. Used to keep the seam open around the hands.
+	var dist := PackedInt32Array()
+	dist.resize(verts)
+	dist.fill(HAND_RINGS + 1)
 	for v in verts:
-		var on_soft := 0.0
+		var on_hand := 0.0
 		for k in 4:
 			var b := bones[v * 4 + k]
-			if b >= 0 and b < soft_bones.size() and soft_bones[b] == 1:
-				on_soft += weights[v * 4 + k]
-		soft[v] = 1 if on_soft > 0.5 else 0
-	# ...and the two rings around that cloth, so the weights only change out in the sleeve. A hard
-	# change next to a vertex that still rides the hand is what tore there.
-	for _pass in 2:
-		var next := soft.duplicate()
+			if b >= 0 and b < hand_bones.size() and hand_bones[b] == 1:
+				on_hand += weights[v * 4 + k]
+		if on_hand > 0.5:
+			dist[v] = 0
+	for step in HAND_RINGS:
+		var next := dist.duplicate()
 		for t in tris:
-			var riding := soft[index[t * 3]] + soft[index[t * 3 + 1]] + soft[index[t * 3 + 2]]
-			if riding == 0 or riding == 3:
+			var near := false
+			for k in 3:
+				if dist[index[t * 3 + k]] <= step:
+					near = true
+			if not near:
 				continue
-			next[index[t * 3]] = 1
-			next[index[t * 3 + 1]] = 1
-			next[index[t * 3 + 2]] = 1
-		soft = next
+			for k in 3:
+				var v := index[t * 3 + k]
+				if next[v] > step + 1:
+					next[v] = step + 1
+		dist = next
 	# A triangle belongs to the piece most of its corners belong to; one with corners in both
 	# pieces stays on the robe, so the robe never loses a triangle.
 	var tri_arm := PackedByteArray()
@@ -561,12 +567,11 @@ func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteA
 			var b := bones[v * 4 + k]
 			var w := weights[v * 4 + k]
 			nb[i * 4 + k] = b
-			var mismatched := soft[v] == 0 and b >= 0 and b < arm.size() and (arm[b] == 1) != (label_of[i] == 1)
+			var mismatched := b >= 0 and b < arm.size() and (arm[b] == 1) != (label_of[i] == 1)
 			if mismatched:
-				nw[i * 4 + k] = 0.0
-			else:
-				nw[i * 4 + k] = w
-				keep += w
+				w = 0.0
+			nw[i * 4 + k] = w
+			keep += w
 		if keep > 0.0:
 			for k in 4:
 				nw[i * 4 + k] = nw[i * 4 + k] / keep
@@ -584,11 +589,12 @@ func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteA
 		var l := tri_arm[t]
 		for k in 3:
 			ni[t * 3 + k] = map[index[t * 3 + k] * 2 + l]
-	# Both copies of every seam vertex take the robe side's weights, so the cut line is shut again
-	# and moves with the body: no strip of cloth spans a gap, and no sleeve weight drags the hip
-	# cloth. Only this one vertex ring is shared; everything behind it keeps its own bones.
+	# The cut seam is shut again by giving both copies of a seam vertex the robe side's weights, so
+	# the cut line moves with the body and no strip is pulled across it. Around the hands it is
+	# left open on purpose: there the hand's cloth and the robe's are two layers lying against
+	# each other, and sewing them ties the swing of the hand to the hip.
 	for key in seam:
-		if soft[key.x] == 1 or soft[key.y] == 1:
+		if dist[key.x] < HAND_RINGS or dist[key.y] < HAND_RINGS:
 			continue
 		_weld_seam(nb, nw, map, key.x)
 		_weld_seam(nb, nw, map, key.y)
