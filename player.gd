@@ -192,7 +192,7 @@ func _build_outfits() -> void:
 	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8
 	roll_pivot.add_child(outfit_holder)
 	rig.visible = false
-	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged.glb"]]:
+	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_fixed.glb"]]:
 		var body: Node3D = (load(entry[1]) as PackedScene).instantiate()
 		body.scale = Vector3.ONE * OUT_SCALE
 		body.visible = entry[0] == outfit
@@ -232,58 +232,30 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	return record
 
 # --- Cloth separation ---------------------------------------------------------------
-# The GLB was welded into one surface: the robe's hip shares vertices with the hands resting
-# against it, the sleeve shares vertices with the chest, and a lining under the hem is skinned
-# to the feet. Shared vertices mean shared weights, so a swinging hand dragged a sheet of hip
-# fabric after it, and every stride threw the foot-weighted lining out through the skirt as
-# needles. The garment pieces are separate in reality, so they are separated here:
+# The GLB was welded into one surface: the robe's hip shared vertices with the hands resting
+# against it, and a lining under the hem is skinned to the feet. The hand cloth and the robe are
+# separate in the model now: the sleeve is weighted to the arm bones only, the robe below the
+# belt to the hips and skirt bones only, and the faces that used to bridge the two were cut out of
+# the mesh (see rukia_reaper_rigged_fixed.glb), so a swinging arm can no longer pull the dress.
 #
 #  - the lining under the hem takes the weights of the cloth it lies against, so it moves with
-#    the skirt instead of the boots;
-#  - the sleeve and cuff cloth is cut loose from the robe along the seam between their bones,
-#    and each side keeps only its own bones, so the arm can no longer pull the dress;
-#  - the garment seam (armhole and the sleeve's inner edge) is sewn shut again by giving both
-#    copies there the same weights, so it cannot open and there is nothing to stretch across it;
-#    the open armhole edges are capped, so the armpit stays closed instead of showing through.
+#    the skirt instead of the boots.
 #
-# Cutting copies the shared vertices; no triangle is moved or removed, so the model at rest is
-# the same shape it was modelled as. The legs are deliberately left welded to the skirt: the
-# hem is one continuous piece of cloth and cutting it there tore the skirt off her shins.
-const CLOTH_ARM_BONES := [
-	"shoulder.L", "upper_arm.L", "forearm.L", "hand.L", "sleeve.L",
-	"shoulder.R", "upper_arm.R", "forearm.R", "hand.R", "sleeve.R",
-]
+# The legs are deliberately left welded to the skirt: the hem is one continuous piece of cloth and
+# cutting it there tore the skirt off her shins.
 const SKIRT_BONES := ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]
 const LIMB_BONES := ["thigh.L", "shin.L", "foot.L", "thigh.R", "shin.R", "foot.R"]
-# The hand and forearm cloth lies against the robe at rest, and the hand swings most of a metre
-# across the run cycle. Sewing that boundary back together ties the hand's cloth to the hips', so
-# the seam is left open for these rings around the hands: the pieces slide over each other there
-# instead of one dragging the other.
-const HAND_BONES := ["hand.L", "forearm.L", "hand.R", "forearm.R"]
-const HAND_RINGS := 6          # rings of cloth around the hands left unsewn, see _weld_seam
-# The boundary is closed again: both copies of a seam vertex take the robe's weights, so the cut
-# line follows the body and the sleeve's own cloth is what moves with the arm.
 const LINING_REACH := 0.006    # a lining vertex this close to cloth belongs to that cloth
 const LINING_CELL := 0.006     # spatial bucket size for that search
 const LINING_SHARE := 0.9      # how purely limb-bound a vertex has to be to count as lining
 
 func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 	var n := skel.get_bone_count()
-	var arm := PackedByteArray()
 	var skirt := PackedByteArray()
 	var limb := PackedByteArray()
-	var hands := PackedByteArray()
-	arm.resize(n)
 	skirt.resize(n)
 	limb.resize(n)
-	hands.resize(n)
-	var has_arm := false
 	var has_limb := false
-	for name in CLOTH_ARM_BONES:
-		var i := skel.find_bone(name)
-		if i >= 0:
-			arm[i] = 1
-			has_arm = true
 	for name in SKIRT_BONES:
 		var i := skel.find_bone(name)
 		if i >= 0:
@@ -293,11 +265,7 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 		if i >= 0:
 			limb[i] = 1
 			has_limb = true
-	for name in HAND_BONES:
-		var i := skel.find_bone(name)
-		if i >= 0:
-			hands[i] = 1
-	if not has_arm and not has_limb:
+	if not has_limb:
 		return
 	for c in body.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
@@ -312,10 +280,6 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 			if bones != null and bones.size() >= 8:
 				# The packed arrays inside this Array are edited in place by the helpers.
 				if _dress_hem_lining(arrays, skirt, limb):
-					touched = true
-				if _disjoint_arm_cloth(arrays, arm, skirt, hands):
-					touched = true
-				if _seal_armpit_holes(arrays):
 					touched = true
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			out.surface_set_material(s, src.surface_get_material(s))
@@ -412,357 +376,6 @@ func _nearest_in_cells(cells: Dictionary, src: PackedVector3Array, at: Vector3, 
 						best_d = d
 						best = i
 	return best
-
-func _disjoint_arm_cloth(arrays: Array, arm: PackedByteArray, skirt: PackedByteArray, hand_bones: PackedByteArray) -> bool:
-	var index := arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
-	var src_verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-	var bones := arrays[Mesh.ARRAY_BONES] as PackedInt32Array
-	var weights := arrays[Mesh.ARRAY_WEIGHTS] as PackedFloat32Array
-	if index == null or src_verts == null or bones == null or weights == null:
-		return false
-	var verts := src_verts.size()
-	if index.size() < 3 or bones.size() != verts * 4 or weights.size() != verts * 4:
-		return false
-	var tris := index.size() / 3
-	# A vertex is arm cloth when the arm bones outweigh everything else it rides, unless it is
-	# also riding a skirt panel: that is robe fabric that happened to catch a sleeve weight.
-	var is_arm := PackedByteArray()
-	is_arm.resize(verts)
-	var mixed := false
-	for v in verts:
-		var on_arm := 0.0
-		var on_skirt := 0.0
-		var on_rest := 0.0
-		for k in 4:
-			var b := bones[v * 4 + k]
-			var w := weights[v * 4 + k]
-			if b < 0 or b >= arm.size() or w <= 0.0:
-				continue
-			if arm[b] == 1:
-				on_arm += w
-			else:
-				on_rest += w
-			if skirt[b] == 1:
-				on_skirt += w
-		if on_arm > on_rest + 0.0001 and on_skirt < 0.2:
-			is_arm[v] = 1
-			mixed = true
-	if not mixed:
-		return false
-	# How many rings of cloth sit between this vertex and the hand: 0 on the hand cloth itself,
-	# HAND_RINGS out in the sleeve. Used to keep the seam open around the hands.
-	var dist := PackedInt32Array()
-	dist.resize(verts)
-	dist.fill(HAND_RINGS + 1)
-	for v in verts:
-		var on_hand := 0.0
-		for k in 4:
-			var b := bones[v * 4 + k]
-			if b >= 0 and b < hand_bones.size() and hand_bones[b] == 1:
-				on_hand += weights[v * 4 + k]
-		if on_hand > 0.5:
-			dist[v] = 0
-	for step in HAND_RINGS:
-		var next := dist.duplicate()
-		for t in tris:
-			var near := false
-			for k in 3:
-				if dist[index[t * 3 + k]] <= step:
-					near = true
-			if not near:
-				continue
-			for k in 3:
-				var v := index[t * 3 + k]
-				if next[v] > step + 1:
-					next[v] = step + 1
-		dist = next
-	# A triangle belongs to the piece most of its corners belong to; one with corners in both
-	# pieces stays on the robe, so the robe never loses a triangle.
-	var tri_arm := PackedByteArray()
-	tri_arm.resize(tris)
-	var split := false
-	for t in tris:
-		var n := is_arm[index[t * 3]] + is_arm[index[t * 3 + 1]] + is_arm[index[t * 3 + 2]]
-		if n >= 2:
-			tri_arm[t] = 1
-			split = true
-	if not split:
-		return false
-	# Copy the shared corners once per piece, then bind each copy to that piece's bones.
-	var map := PackedInt32Array()
-	map.resize(verts * 2)
-	map.fill(-1)
-	var from := PackedInt32Array()
-	var label_of := PackedByteArray()
-	var count := 0
-	for t in tris:
-		var l := tri_arm[t]
-		for k in 3:
-			var v := index[t * 3 + k]
-			var key := v * 2 + l
-			if map[key] < 0:
-				map[key] = count
-				from.append(v)
-				label_of.append(l)
-				count += 1
-	if count == verts:
-		return false
-	var nv := PackedVector3Array()
-	nv.resize(count)
-	for i in count:
-		nv[i] = src_verts[from[i]]
-	var normals_present := arrays[Mesh.ARRAY_NORMAL] is PackedVector3Array
-	var tangents_present := arrays[Mesh.ARRAY_TANGENT] is PackedFloat32Array
-	var colors_present := arrays[Mesh.ARRAY_COLOR] is PackedColorArray
-	var uv_present := arrays[Mesh.ARRAY_TEX_UV] is PackedVector2Array
-	var uv2_present := arrays[Mesh.ARRAY_TEX_UV2] is PackedVector2Array
-	var src_n := PackedVector3Array()
-	var src_t := PackedFloat32Array()
-	var src_c := PackedColorArray()
-	var src_uv := PackedVector2Array()
-	var src_uv2 := PackedVector2Array()
-	var nn := PackedVector3Array()
-	var nt := PackedFloat32Array()
-	var nc := PackedColorArray()
-	var nuv := PackedVector2Array()
-	var nuv2 := PackedVector2Array()
-	if normals_present:
-		src_n = arrays[Mesh.ARRAY_NORMAL]
-		nn.resize(count)
-	if tangents_present:
-		src_t = arrays[Mesh.ARRAY_TANGENT]
-		nt.resize(count * 4)
-	if colors_present:
-		src_c = arrays[Mesh.ARRAY_COLOR]
-		nc.resize(count)
-	if uv_present:
-		src_uv = arrays[Mesh.ARRAY_TEX_UV]
-		nuv.resize(count)
-	if uv2_present:
-		src_uv2 = arrays[Mesh.ARRAY_TEX_UV2]
-		nuv2.resize(count)
-	var nb := PackedInt32Array()
-	nb.resize(count * 4)
-	var nw := PackedFloat32Array()
-	nw.resize(count * 4)
-	var has_weights := PackedByteArray()
-	has_weights.resize(count)
-	for i in count:
-		var v := from[i]
-		if normals_present:
-			nn[i] = src_n[v]
-		if tangents_present:
-			for k in 4:
-				nt[i * 4 + k] = src_t[v * 4 + k]
-		if colors_present:
-			nc[i] = src_c[v]
-		if uv_present:
-			nuv[i] = src_uv[v]
-		if uv2_present:
-			nuv2[i] = src_uv2[v]
-		# An arm copy keeps the arm bones, a robe copy keeps everything else. That is what stops
-		# a hand from dragging the hip it was welded to.
-		var keep := 0.0
-		for k in 4:
-			var b := bones[v * 4 + k]
-			var w := weights[v * 4 + k]
-			nb[i * 4 + k] = b
-			var mismatched := b >= 0 and b < arm.size() and (arm[b] == 1) != (label_of[i] == 1)
-			if mismatched:
-				w = 0.0
-			nw[i * 4 + k] = w
-			keep += w
-		if keep > 0.0:
-			for k in 4:
-				nw[i * 4 + k] = nw[i * 4 + k] / keep
-			has_weights[i] = 1
-		else:
-			# No bone of its own piece yet. Fixed up per triangle below, so it never ends up
-			# unskinned and never reaches for the other piece's bones.
-			for k in 4:
-				nw[i * 4 + k] = weights[v * 4 + k]
-	_coherent_corners(nb, nw, has_weights, index, tri_arm, tris, map)
-	var seam := _seam_edges(index, tri_arm, tris, is_arm)
-	var ni := PackedInt32Array()
-	ni.resize(index.size())
-	for t in tris:
-		var l := tri_arm[t]
-		for k in 3:
-			ni[t * 3 + k] = map[index[t * 3 + k] * 2 + l]
-	# The cut seam is shut again by giving both copies of a seam vertex the robe side's weights, so
-	# the cut line moves with the body and no strip is pulled across it. Around the hands it is
-	# left open on purpose: there the hand's cloth and the robe's are two layers lying against
-	# each other, and sewing them ties the swing of the hand to the hip.
-	for key in seam:
-		if dist[key.x] < HAND_RINGS or dist[key.y] < HAND_RINGS:
-			continue
-		_weld_seam(nb, nw, map, key.x)
-		_weld_seam(nb, nw, map, key.y)
-	arrays[Mesh.ARRAY_VERTEX] = nv
-	if normals_present:
-		arrays[Mesh.ARRAY_NORMAL] = nn
-	if tangents_present:
-		arrays[Mesh.ARRAY_TANGENT] = nt
-	if colors_present:
-		arrays[Mesh.ARRAY_COLOR] = nc
-	if uv_present:
-		arrays[Mesh.ARRAY_TEX_UV] = nuv
-	if uv2_present:
-		arrays[Mesh.ARRAY_TEX_UV2] = nuv2
-	arrays[Mesh.ARRAY_BONES] = nb
-	arrays[Mesh.ARRAY_WEIGHTS] = nw
-	arrays[Mesh.ARRAY_INDEX] = ni
-	return true
-
-func _coherent_corners(bones: PackedInt32Array, weights: PackedFloat32Array, has_weights: PackedByteArray, index: PackedInt32Array, tri_arm: PackedByteArray, tris: int, map: PackedInt32Array) -> void:
-	# A triangle can be mostly one piece while one corner rides only the other: the cuff sharing a
-	# corner with the hip, for instance. That corner then follows the wrong half, and the triangle
-	# it belongs to is pulled across her whole body as she runs. Such a corner takes the weights
-	# of the triangle's other corners instead, so each triangle moves as a single piece.
-	for t in tris:
-		var l := tri_arm[t]
-		var c0 := map[index[t * 3] * 2 + l]
-		var c1 := map[index[t * 3 + 1] * 2 + l]
-		var c2 := map[index[t * 3 + 2] * 2 + l]
-		var corners := [c0, c1, c2]
-		for a in 3:
-			var dst: int = corners[a]
-			if dst < 0 or has_weights[dst] == 1:
-				continue
-			for b in 3:
-				var src: int = corners[b]
-				if b == a or src < 0 or has_weights[src] == 0:
-					continue
-				for k in 4:
-					bones[dst * 4 + k] = bones[src * 4 + k]
-					weights[dst * 4 + k] = weights[src * 4 + k]
-				has_weights[dst] = 1
-				break
-
-func _seam_edges(index: PackedInt32Array, tri_arm: PackedByteArray, tris: int, is_arm: PackedByteArray) -> Array:
-	# Edges with a sleeve triangle on one side and a robe triangle on the other: the stitch line
-	# the split just opened. Each vertex already exists twice, once bound to each piece. Every arm
-	# triangle has an arm corner on each of its edges, so skipping edges with no arm corner keeps
-	# the scan off the rest of the body without missing a seam.
-	var open := {}
-	var seam := []
-	for t in tris:
-		for e in 3:
-			var a := index[t * 3 + e]
-			var b := index[t * 3 + (e + 1) % 3]
-			if is_arm[a] == 0 and is_arm[b] == 0:
-				continue
-			var key := Vector2i(mini(a, b), maxi(a, b))
-			if open.has(key):
-				if open[key] != tri_arm[t]:
-					seam.append(key)
-				open.erase(key)
-			else:
-				open[key] = tri_arm[t]
-	return seam
-
-func _weld_seam(bones: PackedInt32Array, weights: PackedFloat32Array, map: PackedInt32Array, v: int) -> void:
-	# The two copies of a seam vertex move as a single point, so the split boundary cannot open
-	# and nothing has to stretch across it. The robe copy's weights are the ones both take: the
-	# sleeve's own cloth is what follows the arm, never the skirt.
-	var src := map[v * 2]
-	var dst := map[v * 2 + 1]
-	if src < 0 or dst < 0:
-		return
-	for k in 4:
-		bones[dst * 4 + k] = bones[src * 4 + k]
-		weights[dst * 4 + k] = weights[src * 4 + k]
-
-# --- Armpit seal ----------------------------------------------------------------
-# The sleeve is a shell that meets the robe only along the armhole seam, and the robe is hollow:
-# there is no body inside it, so a slit under the shoulder looks straight through the character.
-# After the split the seam is welded, but the model also arrives with a few unsewn openings
-# around the armhole, and those are capped here with a fan of cloth. The caps sit inside the
-# garment, so they are only ever seen as lining.
-const ARMPIT_X := 0.05       # wider than this from the spine is shoulder, not neckline
-const ARMPIT_Y0 := -0.06     # between these heights: above the cuff, below the jaw
-const ARMPIT_Y1 := 0.13
-const ARMPIT_MIN_LOOP := 6   # ignore slivers and a single missing triangle
-
-func _seal_armpit_holes(arrays: Array) -> bool:
-	var index := arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
-	var verts := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
-	if index == null or verts == null or index.size() < 9:
-		return false
-	var tris := index.size() / 3
-	# Only the shoulder band is scanned (with a margin), otherwise this walks every edge on the
-	# body to find a handful of holes.
-	var near := PackedByteArray()
-	near.resize(verts.size())
-	for v in verts.size():
-		var p := verts[v]
-		if absf(p.x) > 0.02 and p.y > ARMPIT_Y0 - 0.05 and p.y < ARMPIT_Y1 + 0.05:
-			near[v] = 1
-	var count := {}
-	for t in tris:
-		for e in 3:
-			var a := index[t * 3 + e]
-			var b := index[t * 3 + (e + 1) % 3]
-			if a < 0 or b < 0 or a >= verts.size() or b >= verts.size():
-				continue
-			if near[a] == 0 and near[b] == 0:
-				continue
-			var key := Vector2i(mini(a, b), maxi(a, b))
-			count[key] = count.get(key, 0) + 1
-	var adj := {}
-	for key in count:
-		if count[key] != 1:
-			continue
-		if not adj.has(key.x):
-			adj[key.x] = []
-		if not adj.has(key.y):
-			adj[key.y] = []
-		(adj[key.x] as Array).append(key.y)
-		(adj[key.y] as Array).append(key.x)
-	var seen := {}
-	var extra := PackedInt32Array()
-	for start in adj:
-		if seen.has(start):
-			continue
-		var loop: Array = []
-		var prev := -1
-		var cur: int = start
-		var closed := false
-		while true:
-			seen[cur] = true
-			loop.append(cur)
-			var ring: Array = adj[cur]
-			if ring.size() != 2:
-				break
-			var nxt: int = ring[0] if ring[0] != prev else ring[1]
-			if nxt == start:
-				closed = loop.size() >= ARMPIT_MIN_LOOP
-				break
-			if seen.has(nxt):
-				break
-			prev = cur
-			cur = nxt
-		if not closed:
-			continue
-		var inside := true
-		for v in loop:
-			var p := verts[v]
-			if absf(p.x) < ARMPIT_X or p.y < ARMPIT_Y0 or p.y > ARMPIT_Y1:
-				inside = false
-				break
-		if not inside:
-			continue
-		# A fan from one rim vertex: no new vertices, so the cap inherits the rim's skin and UVs.
-		for i in range(1, loop.size() - 1):
-			extra.append(loop[0]); extra.append(loop[i]); extra.append(loop[i + 1])
-		for i in range(1, loop.size() - 1):
-			extra.append(loop[0]); extra.append(loop[i + 1]); extra.append(loop[i])
-	if extra.is_empty():
-		return false
-	var out := index.duplicate()
-	out.append_array(extra)
-	arrays[Mesh.ARRAY_INDEX] = out
-	return true
 
 func _find_skeleton(n: Node) -> Skeleton3D:
 	if n is Skeleton3D:
