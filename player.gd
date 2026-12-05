@@ -192,7 +192,7 @@ func _build_outfits() -> void:
 	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8
 	roll_pivot.add_child(outfit_holder)
 	rig.visible = false
-	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_fixed.glb"]]:
+	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_v2.glb"]]:
 		var body: Node3D = (load(entry[1]) as PackedScene).instantiate()
 		body.scale = Vector3.ONE * OUT_SCALE
 		body.visible = entry[0] == outfit
@@ -236,7 +236,7 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 # against it, and a lining under the hem is skinned to the feet. The hand cloth and the robe are
 # separate in the model now: the sleeve is weighted to the arm bones only, the robe below the
 # belt to the hips and skirt bones only, and the faces that used to bridge the two were cut out of
-# the mesh (see rukia_reaper_rigged_fixed.glb), so a swinging arm can no longer pull the dress.
+# the mesh (see rukia_reaper_rigged_v2.glb), so a swinging arm can no longer pull the dress.
 #
 #  - the lining under the hem takes the weights of the cloth it lies against, so it moves with
 #    the skirt instead of the boots.
