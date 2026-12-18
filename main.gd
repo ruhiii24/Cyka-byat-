@@ -1,7 +1,7 @@
 extends Node3D
-# Stylised world matching the reference video: toon shading, lime grass island with brown
-# cliffs over a blue sea, soft pastel sky with drifting clouds, swaying grass, flower spikes.
-# Everything is built in code. Player spawns at (0,1,4) facing -Z.
+# Stylised world: toon-shaded props on a Terrain3D height ridge island over a blue sea,
+# soft pastel sky with drifting clouds, swaying grass, flower spikes.
+# Everything is built in code. Player spawns at (0, 1, 4) facing -Z.
 
 # Late-90s palette. Every colour is already pushed towards dust and moss before
 # the shader touches it: a 15-bit framebuffer plus banded light only makes bright
@@ -16,7 +16,8 @@ const BUSH := Color("445f2f")
 const SEA := Color("2f576d")
 const HORIZON := Color("93a3ad")
 
-const ISLAND := 180.0
+const LAND := preload("res://world_terrain.gd")
+var land: Node3D = null
 var clouds: Array[Node3D] = []
 
 # Each floor is the same island, pushed darker and stranger, with a bigger Hollow wave.
@@ -29,7 +30,7 @@ const FLOORS := [
 		"sun": Color("e6d2ae"),
 		"fog": 0.007,
 		"sat": 0.85,
-		"chest": Vector3(0, 0, -18),
+		"chest": Vector3(0, 0, -41),
 		"boss": "Mask-Breaker",
 		"lines": [
 			"The guardian shatters into dust.",
@@ -99,26 +100,25 @@ func _ready() -> void:
 	_add_environment()
 	_add_sea()
 	_add_clouds()
-	_add_box(Vector3(0, -3, 0), Vector3(ISLAND, 6, ISLAND), Vector3.ZERO, DIRT, true)   # island
-
-	_ledge_tests()
-	_stairs_ramp_tower()
-	_terraced_mountain(Vector3(0, 0, -45), 6, 26.0)
-	_scenery_peaks()
-	_bridge_and_gate()
-	_stepping_stones()
+	land = LAND.new()
+	add_child(land)
+	await land.build()
+	_build_bridge()
+	_build_stream()
 	_pond_and_forest()
 	_add_grass_and_flowers()
 
 	var touch := preload("res://touch_controls.gd").new()
 	add_child(touch)
 	var player := preload("res://player.gd").new()
-	player.position = Vector3(0, 1, 4)
+	player.position = Vector3(0, _ground(0.0, 4.0) + 1.0, 4)
 	player.touch = touch
 	add_child(player)
+	# Terrain LODs and collision follow the player around the island.
+	land.focus_on(player)
 
 	var cat := preload("res://cat_companion.gd").new()
-	cat.position = Vector3(1.6, 1, 5.2)
+	cat.position = Vector3(1.6, _ground(1.6, 5.2) + 0.5, 5.2)
 	cat.player = player
 	add_child(cat)
 
@@ -195,10 +195,10 @@ func _start_floor(i: int) -> void:
 	env.adjustment_saturation = f["sat"]
 	sun.light_color = f["sun"]
 
-	player_node.global_position = Vector3(0, 1.2, 4)
+	player_node.global_position = Vector3(0, _ground(0.0, 4.0) + 1.2, 4)
 	player_node.velocity = Vector3.ZERO
 	player_node.set_physics_process(true)
-	cat_node.global_position = Vector3(1.6, 1, 5.2)
+	cat_node.global_position = Vector3(1.6, _ground(1.6, 5.2) + 0.2, 5.2)
 
 	_clear_floor_nodes()
 	hollows_left = 0
@@ -211,9 +211,11 @@ func _spawn_wave(count: int) -> void:
 	for i in count:
 		var a := TAU * float(i) / float(count) + 0.7
 		var r := 9.0 + float(i % 3) * 4.0
+		var px := cos(a) * r
+		var pz := sin(a) * r - 2.0
 		var h: CharacterBody3D = preload("res://hollows.gd").new()
 		h.set("kind", kinds[i % kinds.size()])
-		h.position = Vector3(cos(a) * r, 1.4, sin(a) * r - 2.0)
+		h.position = Vector3(px, _ground(px, pz) + 1.4, pz)
 		h.died.connect(_on_hollow_died)
 		add_child(h)
 		hollows_left += 1
@@ -236,7 +238,7 @@ func _clear_floor_nodes() -> void:
 
 func _spawn_chest(pos: Vector3) -> void:
 	var c: Node3D = preload("res://chest.gd").new()
-	c.position = pos
+	c.position = Vector3(pos.x, _ground(pos.x, pos.z), pos.z)
 	c.set("player", player_node)
 	c.connect("opened", _on_chest_opened)
 	add_child(c)
@@ -295,69 +297,56 @@ func _process(delta: float) -> void:
 
 # --- Structures --------------------------------------------------------------
 
-func _ledge_tests() -> void:
-	_add_box(Vector3(4, 0.75, -4), Vector3(3, 1.5, 3), Vector3.ZERO, DIRT, true)
-	_add_box(Vector3(-4, 0.75, -4), Vector3(3, 1.5, 3), Vector3(0, 34, 0), DIRT, true)   # rotated
-	_add_box(Vector3(0, 0.75, -10), Vector3(4, 1.5, 2), Vector3(0, 17, 0), DIRT, true)
+func _ground(x: float, z: float) -> float:
+	return land.height(x, z)
 
-func _stairs_ramp_tower() -> void:
-	for i in 8:   # 0.6 m steps: jump up each one
-		_add_box(Vector3(14 + i * 1.2, 0.3 + i * 0.6, -4), Vector3(1.2, 0.6 + i * 1.2, 5), Vector3.ZERO, WOOD)
-	_add_box(Vector3(14, 1.0, 6), Vector3(10, 0.5, 5), Vector3(0, 0, 25), DIRT, true)   # walkable ramp
-	var h := 0.0
-	for i in 5:   # tower of 1.5 m tiers: grab each ledge in turn
-		var s := 6.0 - i * 0.9
-		_add_box(Vector3(24, h + 0.75, 2), Vector3(s, 1.5, s), Vector3(0, i * 20, 0), DIRT, true)
-		h += 1.5
+func _build_bridge() -> void:
+	# Wooden deck over the stream gully: the south end rests on the shore, the
+	# north end on the shelf.
+	var south := _ground(0.0, -17.0)
+	var north := _ground(0.0, -32.0)
+	var tilt := rad_to_deg(atan2(north - south, 15.0))
+	var deck := _add_box(Vector3(0, (south + north) * 0.5, -24.5), Vector3(3.4, 0.25, 15.4), Vector3(tilt, 0, 0), WOOD)
+	deck.name = "Bridge"
+	for side in [-1.0, 1.0]:
+		for z in [-17.5, -31.5]:
+			_add_cyl(Vector3(side * 1.7, _ground(side * 1.7, z) + 0.6, z), 0.14, 1.4, WOOD)
 
-func _terraced_mountain(center: Vector3, tiers: int, base: float) -> void:
-	var h := 0.0
-	for i in tiers:
-		var s := base - i * 4.0
-		var off := Vector3(sin(i * 1.3), 0, cos(i * 1.3)) * 1.2
-		_add_box(center + off + Vector3(0, h + 0.75, 0), Vector3(s, 1.5, s), Vector3(0, i * 21, 0), DIRT.lightened(i * 0.03), true)
-		h += 1.5
-
-func _scenery_peaks() -> void:
-	var spots := [Vector3(-60, 0, -70), Vector3(55, 0, -75), Vector3(-30, 0, -78), Vector3(75, 0, -30), Vector3(-75, 0, -20), Vector3(30, 0, -80)]
-	for p in spots:
-		_add_cone(p, randf_range(14.0, 20.0), randf_range(30.0, 48.0), GRASS.darkened(0.1 + randf() * 0.1))
-
-func _bridge_and_gate() -> void:
-	_add_box(Vector3(-14, 1.5, 12), Vector3(3, 3, 3), Vector3.ZERO, DIRT, true)
-	_add_box(Vector3(-14, 1.5, 28), Vector3(3, 3, 3), Vector3.ZERO, DIRT, true)
-	_add_box(Vector3(-14, 2.85, 20), Vector3(1.4, 0.3, 13), Vector3.ZERO, WOOD)
-	_add_box(Vector3(-17.5, 0.75, 12), Vector3(3, 1.5, 3), Vector3.ZERO, DIRT, true)
-	_add_box(Vector3(-26, 2.5, 6), Vector3(1.5, 5, 1.5), Vector3.ZERO, STONE)
-	_add_box(Vector3(-20, 2.5, 6), Vector3(1.5, 5, 1.5), Vector3.ZERO, STONE)
-	_add_box(Vector3(-23, 5.25, 6), Vector3(9, 1.5, 2), Vector3.ZERO, STONE)
-
-func _stepping_stones() -> void:
-	for i in 7:   # floating platforms spiralling up: a jump challenge
-		var a := i * 0.9
-		var pos := Vector3(30 + cos(a) * 9.0, 1.0 + i * 0.9, 20 + sin(a) * 9.0)
-		_add_box(pos, Vector3(2.6, 0.4, 2.6), Vector3(0, i * 25, 0), DIRT, true)
+func _build_stream() -> void:
+	var stream := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(150, 3.4)
+	stream.mesh = pm
+	stream.material_override = _toon(Color("436e8a"))
+	stream.position = Vector3(0, -1.42, -24.0)
+	stream.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(stream)
 
 func _pond_and_forest() -> void:
 	var pond := MeshInstance3D.new()
 	var pm := CylinderMesh.new()
-	pm.top_radius = 7.0
-	pm.bottom_radius = 7.0
+	pm.top_radius = 6.8
+	pm.bottom_radius = 6.8
 	pm.height = 0.05
 	pond.mesh = pm
 	pond.material_override = _toon(Color("436e8a"))
-	pond.position = Vector3(-32, 0.03, -10)
+	pond.position = Vector3(-38, -0.55, 4)
 	add_child(pond)
-	for i in 45:
-		var p := Vector3(randf_range(-55, -18), 0, randf_range(-30, 35))
-		if Vector2(p.x + 32, p.z + 10).length() < 9.5:
+	for i in 70:
+		var p := Vector3(randf_range(-60, -14), 0, randf_range(-18, 32))
+		if Vector2(p.x + 38, p.z - 4).length() < 9.5:
+			continue
+		if _ground(p.x, p.z) < 0.15 or land.slope(p.x, p.z) > 0.5:
 			continue
 		_add_tree(p)
 	for i in 14:
-		_add_rock(Vector3(randf_range(-50, 50), 0, randf_range(10, 45)))
-	for i in 30:   # round bushes like the one at the cliff edge in the video
-		var p := Vector3(randf_range(-45, 45), 0, randf_range(-28, 40))
+		_add_rock(Vector3(randf_range(-50, 50), 0, randf_range(-15, 40)))
+	for i in 40:   # round bushes like the one at the cliff edge in the video
+		var p := Vector3(randf_range(-45, 45), 0, randf_range(-20, 40))
 		if _blocked(p):
+			continue
+		p.y = _ground(p.x, p.z)
+		if p.y < 0.05 or land.slope(p.x, p.z) > 0.55:
 			continue
 		var b := MeshInstance3D.new()
 		var sm := SphereMesh.new()
@@ -372,14 +361,10 @@ func _pond_and_forest() -> void:
 # --- Grass and flowers -------------------------------------------------------
 
 func _blocked(p: Vector3) -> bool:
-	# Keep grass and bushes out of big solid structures and the pond.
-	if p.z < -30.0 and absf(p.x) < 16.0:
+	# Keep grass and bushes out of the pond and out from under the bridge.
+	if Vector2(p.x + 38.0, p.z - 4.0).length() < 9.0:
 		return true
-	if Vector2(p.x + 32, p.z + 10).length() < 8.5:
-		return true
-	if absf(p.x - 24.0) < 3.5 and absf(p.z - 2.0) < 3.5:
-		return true
-	if p.x > 12.0 and p.x < 25.0 and absf(p.z + 4.0) < 3.0:
+	if absf(p.x) < 3.0 and p.z < -16.0 and p.z > -33.0:
 		return true
 	return false
 
@@ -422,6 +407,9 @@ void fragment() {
 		var p := Vector3(randf_range(-48, 48), 0, randf_range(-45, 50))
 		if _blocked(p):
 			continue
+		p.y = _ground(p.x, p.z)
+		if p.y < 0.05 or land.slope(p.x, p.z) > 0.6:
+			continue
 		var h := randf_range(0.5, 1.3)
 		var w := randf_range(0.8, 1.5)
 		gt.append(Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3(w, h, w)), p))
@@ -455,6 +443,9 @@ void fragment() {
 		var p := Vector3(randf_range(-45, 45), 0, randf_range(-40, 45))
 		if _blocked(p):
 			continue
+		p.y = _ground(p.x, p.z)
+		if p.y < 0.05 or land.slope(p.x, p.z) > 0.6:
+			continue
 		var h := randf_range(0.35, 0.75)
 		ft.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1, h, 1)), p + Vector3(0, h * 0.5, 0)))
 		fc.append(colors[randi() % colors.size()])
@@ -475,6 +466,7 @@ void fragment() {
 
 func _add_tree(pos: Vector3) -> void:
 	var s := randf_range(0.8, 1.5)
+	pos.y = _ground(pos.x, pos.z)
 	var trunk := _add_cyl(pos + Vector3(0, 1.2 * s, 0), 0.35 * s, 2.4 * s, WOOD)
 	for j in 2:
 		var leaf := MeshInstance3D.new()
@@ -488,6 +480,9 @@ func _add_tree(pos: Vector3) -> void:
 		trunk.add_child(leaf)
 
 func _add_rock(pos: Vector3) -> void:
+	pos.y = _ground(pos.x, pos.z)
+	if pos.y < 0.05:
+		return
 	var s := randf_range(0.6, 1.4)
 	_add_box(pos + Vector3(0, s * 0.4, 0), Vector3(s * 1.4, s * 0.8, s), Vector3(0, randf() * 180, 0), STONE.darkened(0.1))
 
