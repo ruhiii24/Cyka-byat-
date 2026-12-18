@@ -1,0 +1,49 @@
+{
+  "version": "v3.4.1",
+  "godotCppVersion": "v4.2.0",
+  "serverUrl": "https://ziva.sh",
+  "branch": "main",
+  "commit": "a4c4f8c",
+  "runtime": {
+    "linux-x64": {
+      "asset": "ziva-runtime-v3.4.1-linux-x64.tar.zst",
+      "sha256": "c515cd62fefe3782ce04de5ef0a29b0e5429c8b4f0e7730bd390d0f69dc90404",
+      "size": 186457575
+    },
+    "linux-arm64": {
+      "asset": "ziva-runtime-v3.4.1-linux-arm64.tar.zst",
+      "sha256": "f709f9f4b722a2f87ef595648fb985df2777843ce35ac7d0b901d1312dda0542",
+      "size": 179721179
+    },
+    "windows-x64": {
+      "asset": "ziva-runtime-v3.4.1-windows-x64.tar.zst",
+      "sha256": "dafbc4b0e8adde2dd20514d8e522309058080292d5822e3238e3f7a9f7cce6e5",
+      "size": 199711608
+    },
+    "windows-arm64": {
+      "asset": "ziva-runtime-v3.4.1-windows-arm64.tar.zst",
+      "sha256": "1025543796190f846ad4c76f322f11901321d46480fc5c9c67ccfc238eff4f37",
+      "size": 186543643
+    },
+    "macos-arm64": {
+      "asset": "ziva-runtime-v3.4.1-macos-arm64.tar.zst",
+      "sha256": "389078533dcee51a04dd0216b35099f08f0fa186cfdb5c52c4fbc8b11b2ba3b4",
+      "size": 157880251
+    },
+    "macos-x64": {
+      "asset": "ziva-runtime-v3.4.1-macos-x64.tar.zst",
+      "sha256": "4194305d4813bdf77aef96d7ffbd8681b7ea2b97106a57e1b443630e6b627bb4",
+      "size": 174312192
+    },
+    "android-arm64": {
+      "asset": "ziva-runtime-v3.4.1-android-arm64.tar.zst",
+      "sha256": "ed09afee764ba90bab4b153babc8a2163512cc2261ac31ce57589f60a1f0e48f",
+      "size": 58323929
+    },
+    "android-x64": {
+      "asset": "ziva-runtime-v3.4.1-android-x64.tar.zst",
+      "sha256": "9561e5e68b54101d292fc4e43c21176e90791db789c745383344feb5933ea866",
+      "size": 60038732
+    }
+  }
+}

@@ -7,7 +7,7 @@ extends Node3D
 
 const BLADE_SCENE := preload("res://sode_no_shirayuki_-_bleachrukiakuchiki.glb")
 const SWORD_SCALE := 0.083       # the export is 7.17 units long and hangs off a 1.6x outfit, so
-                                 # this lands the katana at about 0.95 m - a real sword for her size
+								 # this lands the katana at about 0.95 m - a real sword for her size
 const GRIP_Y := 6.76             # where the fist closes on the handle, in the model's own units
 const EDGE := Color("ffffff")
 const FROST := Color("cfe4ff")
