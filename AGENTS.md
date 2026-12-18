@@ -8,40 +8,7 @@ the whole world, the player and the touch UI in code at runtime — if "nothing 
 script assignment on `Main` first. There are no autoloads and no scene files for individual props. The `rukia_*.glb` character models and their textures sit in the project root but no scene or
 script references them; they are not used by the game.
 
-## Funplay MCP (editor tooling)
 
-The project ships `addons/funplay_mcp` (Funplay MCP for Godot v0.10.1, enabled in `project.godot`).
-It is an **editor plugin**: the MCP server only exists while a local Godot editor has this project
-open and the dock's **Enable Server** box is checked. Headless runs and exported builds do not serve
-it. If tools fail with connection errors, check that first before touching code.
-
-- Endpoint: `http://127.0.0.1:8765/` by default, port set by the dock's Port spinbox. It binds
-  loopback only and rejects any Host/Origin/Referer that is not `127.0.0.1`, `localhost` or `::1`
-  with 403; a wrong or missing token on `POST /` is 401.
-- Auth: header `X-Funplay-MCP-Token: <token>` (or `Authorization: Bearer <token>`). The token is
-  auto-generated in `user://funplay_mcp_settings.cfg` and appears only inside the dock's client
-  snippet (Copy Snippet), not in a field of its own.
-- Profiles: the dock's tool profile defaults to `core`. Reads, file I/O, script editing, play mode
-  and validation are in both profiles; node/scene mutation and authoring tools (`create_node`,
-  `set_node_property`, materials, UI builders) plus .NET tools are `full` only. Switch the dropdown
-  if a tool you need is missing.
-
-Prefer, roughly in this order:
-
-1. `get_project_info`, or read `godot://project/context` / `godot://scene/current` — cheap orientation.
-2. `execute_code` for multi-step editor work (it runs inside the editor with change tracking); the
-   dock's `execute_code_safety_checks` toggle is on by default, leave it on.
-3. Focused helpers instead of raw code: `get_scene_tree`, `get_node_info` / `list_node_properties` /
-   `find_nodes`, `open_scene` / `save_scene`, `create_script` / `edit_script` / `patch_script`,
-   `validate_script`, `set_project_setting`. Node mutation (`create_node`, `set_node_property`,
-   `reparent_node`) needs the `full` profile.
-4. Debugging: `get_console_logs`, `get_script_errors`, `request_script_reload`, `log_message`.
-5. Verification: `play_main_scene` / `enter_play_mode` + `get_play_state`, `simulate_action` /
-   `simulate_key_event` (play mode only), `get_performance_snapshot`, `capture_editor_view` or
-   `capture_runtime_view` for a look at the result.
-
-Keep the server running in one editor per project: a second editor on another project may take a
-fallback port and the endpoint in your client config then goes stale.
 
 ## Code conventions
 
