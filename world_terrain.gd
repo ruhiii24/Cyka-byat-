@@ -245,8 +245,12 @@ func _make_texture(color: Color, radius: float, uv: float, seed_val: int) -> Ter
 	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	noise.frequency = 1.0
 	noise.fractal_octaves = 3
-	var dark := color.darkened(0.14)
-	var light := color.lightened(0.10)
+	# The terrain is lit by the low sun (energy 0.78) and a small ambient, which
+	# cuts its albedo to about half. Lift the palette colours so the floor reads
+	# as moss green and not black on the phone screen.
+	var base := color.lightened(0.36)
+	var dark := base.darkened(0.12)
+	var light := base.lightened(0.14)
 	for y in TEX:
 		for x in TEX:
 			var n := _torus_noise(noise, x, y, radius)
@@ -255,7 +259,7 @@ func _make_texture(color: Color, radius: float, uv: float, seed_val: int) -> Ter
 			# Wrapped finite differences give a seamless normal map.
 			var nx := _torus_noise(noise, x + 1, y, radius) - n
 			var ny := _torus_noise(noise, x, y + 1, radius) - n
-			var v := Vector3(-nx * 18.0, -ny * 18.0, 1.0).normalized()
+			var v := Vector3(-nx * 8.0, -ny * 8.0, 1.0).normalized()
 			nrm.set_pixel(x, y, Color(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, v.z * 0.5 + 0.5, 0.9))
 	alb.generate_mipmaps()
 	nrm.generate_mipmaps()
