@@ -86,6 +86,9 @@ func build() -> void:
 	await get_tree().process_frame
 	terrain.material.world_background = Terrain3DMaterial.NONE
 	terrain.material.auto_shader_enabled = false
+	# Flat #2C3424 floor colour, as asked; see floor.gdshader.
+	terrain.material.shader_override = preload("res://floor.gdshader")
+	terrain.material.shader_override_enabled = true
 	terrain.assets.set_texture_asset(0, _make_texture(GRASS, 1.8, 0.07, 41))
 	terrain.assets.set_texture_asset(1, _make_texture(DIRT, 2.2, 0.09, 52))
 	terrain.assets.set_texture_asset(2, _make_texture(STONE, 2.6, 0.08, 63))
