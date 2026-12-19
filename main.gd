@@ -328,6 +328,8 @@ func _pond_and_forest() -> void:
 	pm.top_radius = 6.8
 	pm.bottom_radius = 6.8
 	pm.height = 0.05
+	pm.radial_segments = 16
+	pm.rings = 1
 	pond.mesh = pm
 	pond.material_override = _toon(Color("436e8a"))
 	pond.position = Vector3(-38, -0.55, 4)
@@ -353,12 +355,21 @@ func _pond_and_forest() -> void:
 		var r := randf_range(0.5, 1.0)
 		sm.radius = r
 		sm.height = r * 1.4
+		sm.radial_segments = 10
+		sm.rings = 5
 		b.mesh = sm
 		b.material_override = _toon(BUSH.darkened(randf() * 0.15))
 		b.position = p + Vector3(0, r * 0.3, 0)
 		add_child(b)
 
 # --- Grass and flowers -------------------------------------------------------
+
+# Scatter cell size in metres. Grass and flowers get one MultiMesh per cell so
+# Godot's view-frustum culling can skip every cell outside the camera view;
+# one MultiMesh for the whole island could only be drawn or skipped as a whole.
+const SCATTER_CELL := 16.0
+const GRASS_VIEW := 46.0      # grass cells farther than this from the camera are not drawn
+const FLOWER_VIEW := 60.0
 
 func _blocked(p: Vector3) -> bool:
 	# Keep grass and bushes out of the pond and out from under the bridge.
@@ -413,17 +424,7 @@ void fragment() {
 		var h := randf_range(0.5, 1.3)
 		var w := randf_range(0.8, 1.5)
 		gt.append(Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3(w, h, w)), p))
-	var gmm := MultiMesh.new()
-	gmm.transform_format = MultiMesh.TRANSFORM_3D
-	gmm.mesh = blade
-	gmm.instance_count = gt.size()
-	for i in gt.size():
-		gmm.set_instance_transform(i, gt[i])
-	var gmi := MultiMeshInstance3D.new()
-	gmi.multimesh = gmm
-	gmi.material_override = gmat
-	gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(gmi)
+	_add_scatter_chunks(blade, gmat, gt, [], GRASS_VIEW)
 
 	# Flower spikes in pink, blue and white, one-metre cone scaled per instance.
 	var spike := CylinderMesh.new()
@@ -449,18 +450,44 @@ void fragment() {
 		var h := randf_range(0.35, 0.75)
 		ft.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1, h, 1)), p + Vector3(0, h * 0.5, 0)))
 		fc.append(colors[randi() % colors.size()])
-	var fmm := MultiMesh.new()
-	fmm.transform_format = MultiMesh.TRANSFORM_3D
-	fmm.use_colors = true
-	fmm.mesh = spike
-	fmm.instance_count = ft.size()
-	for i in ft.size():
-		fmm.set_instance_transform(i, ft[i])
-		fmm.set_instance_color(i, fc[i])
-	var fmi := MultiMeshInstance3D.new()
-	fmi.multimesh = fmm
-	fmi.material_override = fmat
-	add_child(fmi)
+	_add_scatter_chunks(spike, fmat, ft, fc, FLOWER_VIEW)
+
+
+func _add_scatter_chunks(mesh: Mesh, mat: Material, xforms: Array[Transform3D], colors: Array[Color], view_end: float) -> void:
+	# One MultiMesh per grid cell keeps each cell's bounds small, so the renderer
+	# drops cells that are off screen or farther than view_end from the camera.
+	var buckets: Dictionary = {}
+	for i in xforms.size():
+		var p := xforms[i].origin
+		var key := Vector2i(floori(p.x / SCATTER_CELL), floori(p.z / SCATTER_CELL))
+		var b: Array = buckets.get(key, [[], []])
+		(b[0] as Array).append(xforms[i])
+		if colors.size() > 0:
+			(b[1] as Array).append(colors[i])
+		buckets[key] = b
+	for key: Vector2i in buckets:
+		var b: Array = buckets[key]
+		var xs: Array = b[0]
+		var cs: Array = b[1]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = cs.size() > 0
+		mm.mesh = mesh
+		mm.instance_count = xs.size()
+		for i in xs.size():
+			mm.set_instance_transform(i, xs[i] as Transform3D)
+			if mm.use_colors:
+				mm.set_instance_color(i, cs[i] as Color)
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# The wind sways blade tips up to ~0.2 m past the instance origin, so pad the culling box.
+		mi.custom_aabb = AABB(Vector3(key.x * SCATTER_CELL, -2.0, key.y * SCATTER_CELL), Vector3(SCATTER_CELL, 26.0, SCATTER_CELL)).grow(0.5)
+		mi.visibility_range_end = view_end
+		mi.visibility_range_end_margin = 0.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		add_child(mi)
 
 # --- Props -------------------------------------------------------------------
 
@@ -474,6 +501,8 @@ func _add_tree(pos: Vector3) -> void:
 		var r := (1.7 - j * 0.5) * s
 		sm.radius = r
 		sm.height = r * 1.8
+		sm.radial_segments = 10
+		sm.rings = 5
 		leaf.mesh = sm
 		leaf.material_override = _toon(LEAF.lightened(randf() * 0.2))
 		leaf.position = Vector3(0, (1.8 + j * 1.2) * s, 0)
@@ -522,7 +551,10 @@ func _add_environment() -> void:
 	sun.light_energy = 0.78   # under 1.0 keeps the lit side off the clipping point
 	sun.shadow_enabled = true
 	sun.shadow_blur = 0.0   # hard, aliased PS1 shadows
-	sun.directional_shadow_max_distance = 120.0
+	# One shadow pass (not four cascades) out to 48 m. The old 120 m four-cascade
+	# setup drew every shadow caster four times each frame, the biggest phone cost.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 48.0
 	add_child(sun)
 
 func _add_sea() -> void:
@@ -548,6 +580,8 @@ func _add_clouds() -> void:
 		for j in randi_range(3, 5):
 			var mi := MeshInstance3D.new()
 			var sm := SphereMesh.new()
+			sm.radial_segments = 10
+			sm.rings = 5
 			mi.mesh = sm
 			mi.material_override = cmat
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -608,6 +642,8 @@ func _add_cyl(pos: Vector3, radius: float, height: float, color: Color) -> Stati
 	mesh.top_radius = radius
 	mesh.bottom_radius = radius
 	mesh.height = height
+	mesh.radial_segments = 8
+	mesh.rings = 1
 	mi.mesh = mesh
 	mi.material_override = _toon(color)
 	body.add_child(mi)

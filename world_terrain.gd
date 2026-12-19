@@ -70,6 +70,9 @@ func build() -> void:
 	terrain.name = "Terrain3D"
 	terrain.free_editor_textures = false
 	terrain.region_size = Terrain3D.SIZE_256
+	# Four clipmap rings reach about 380 m, more than the 256 m region needs.
+	# The default of seven adds outer rings that only waste draw calls.
+	terrain.mesh_lods = 4
 	# A stand-in target until main.gd hands over the player, so Terrain3D has
 	# something to centre on from its first frame.
 	focus = Node3D.new()
