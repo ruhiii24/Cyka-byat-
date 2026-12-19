@@ -11,9 +11,9 @@ const REGION := 256
 const HALF := 128.0
 const TEX := 128
 
-const GRASS := Color("a8e34b")
-const DIRT := Color("b27a4e")
-const STONE := Color("9aa3c0")
+const GRASS := Color("56663c")
+const DIRT := Color("7a5a40")
+const STONE := Color("6f7488")
 
 const SEA_FLOOR := -9.0
 
