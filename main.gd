@@ -380,13 +380,12 @@ func _blocked(p: Vector3) -> bool:
 	return false
 
 func _add_grass_and_flowers() -> void:
-	# Blade: two crossed triangles, 1 m tall, origin at the base. Two is enough
-	# from the camera height and keeps the triangle count low on phones.
+	# Blade: three crossed triangles, 1 m tall, origin at the base.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for k in 2:
-		var a := k * PI / 2.0
-		var d := Vector3(cos(a), 0, sin(a)) * 0.13
+	for k in 3:
+		var a := k * PI / 3.0
+		var d := Vector3(cos(a), 0, sin(a)) * 0.09
 		st.set_uv(Vector2(0, 0))
 		st.add_vertex(-d)
 		st.set_uv(Vector2(1, 0))
@@ -401,8 +400,8 @@ shader_type spatial;
 render_mode cull_disabled, unshaded;
 // Unshaded, so these values are what reaches the screen. Keep them in step with
 // the GRASS slab above, or the blades glow brighter than the ground they grow from.
-uniform vec3 base_color : source_color = vec3(0.28, 0.34, 0.18);
-uniform vec3 tip_color : source_color = vec3(0.44, 0.52, 0.28);
+uniform vec3 base_color : source_color = vec3(0.16, 0.21, 0.10);
+uniform vec3 tip_color : source_color = vec3(0.33, 0.39, 0.20);
 void vertex() {
 	vec3 wp = MODEL_MATRIX[3].xyz;
 	VERTEX.x += sin(TIME * 1.6 + wp.x * 0.7 + wp.z * 0.5) * 0.14 * UV.y;
@@ -415,15 +414,15 @@ void fragment() {
 	gmat.shader = shader
 
 	var gt: Array[Transform3D] = []
-	for i in 5500:
+	for i in 9000:
 		var p := Vector3(randf_range(-48, 48), 0, randf_range(-45, 50))
 		if _blocked(p):
 			continue
 		p.y = _ground(p.x, p.z)
 		if p.y < 0.05 or land.slope(p.x, p.z) > 0.6:
 			continue
-		var h := randf_range(0.6, 1.4)
-		var w := randf_range(1.0, 1.8)
+		var h := randf_range(0.5, 1.3)
+		var w := randf_range(0.8, 1.5)
 		gt.append(Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3(w, h, w)), p))
 	_add_scatter_chunks(blade, gmat, gt, [], GRASS_VIEW)
 
