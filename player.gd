@@ -193,7 +193,9 @@ func _build_outfits() -> void:
 	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8
 	roll_pivot.add_child(outfit_holder)
 	rig.visible = false
-	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_v2.glb"]]:
+	# The reaper GLB is a light copy of rukia_reaper_rigged_v2.glb: the same rig, bones and texture,
+	# with 30,647 triangles instead of 255,406 so a phone can skin and draw her every frame.
+	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_v2_lite.glb"]]:
 		var body: Node3D = (load(entry[1]) as PackedScene).instantiate()
 		body.scale = Vector3.ONE * OUT_SCALE
 		body.visible = entry[0] == outfit
@@ -396,6 +398,9 @@ func _paint(body: Node3D) -> void:
 func _paint_walk(n: Node) -> void:
 	if n is MeshInstance3D:
 		var mi := n as MeshInstance3D
+		# The player has her own blob shadow (see _build_shadow), so the outfit does not need
+		# to be skinned and drawn a second time into the sun's shadow map.
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if mi.mesh != null:
 			for i in mi.mesh.get_surface_count():
 				var src := mi.mesh.surface_get_material(i) as BaseMaterial3D

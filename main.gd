@@ -368,8 +368,8 @@ func _pond_and_forest() -> void:
 # Godot's view-frustum culling can skip every cell outside the camera view;
 # one MultiMesh for the whole island could only be drawn or skipped as a whole.
 const SCATTER_CELL := 16.0
-const GRASS_VIEW := 46.0      # grass cells farther than this from the camera are not drawn
-const FLOWER_VIEW := 60.0
+const GRASS_VIEW := 34.0      # grass cells farther than this from the camera are not drawn
+const FLOWER_VIEW := 46.0
 
 func _blocked(p: Vector3) -> bool:
 	# Keep grass and bushes out of the pond and out from under the bridge.
