@@ -193,9 +193,10 @@ func _build_outfits() -> void:
 	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8
 	roll_pivot.add_child(outfit_holder)
 	rig.visible = false
-	# The reaper GLB is a light copy of rukia_reaper_rigged_v2.glb: the same rig, bones and texture,
-	# with 30,647 triangles instead of 255,406 so a phone can skin and draw her every frame.
-	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_v2_lite.glb"]]:
+	# The reaper GLB is a light copy of rukia_reaper_rigged_v2.glb: the same texture and 30,647
+	# triangles instead of 255,406 so a phone can skin and draw her every frame. Its cloth bones
+	# (skirt.*.tip, sleeve.* and sleeve.*.tip) are added by tools/build_reaper_v3.py.
+	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_v3_lite.glb"]]:
 		var body: Node3D = (load(entry[1]) as PackedScene).instantiate()
 		body.scale = Vector3.ONE * OUT_SCALE
 		body.visible = entry[0] == outfit
@@ -246,7 +247,7 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 #
 # The legs are deliberately left welded to the skirt: the hem is one continuous piece of cloth and
 # cutting it there tore the skirt off her shins.
-const SKIRT_BONES := ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]
+const SKIRT_BONES := ["skirt.L", "skirt.R", "skirt.F", "skirt.B", "skirt.L.tip", "skirt.R.tip", "skirt.F.tip", "skirt.B.tip"]
 const LIMB_BONES := ["thigh.L", "shin.L", "foot.L", "thigh.R", "shin.R", "foot.R"]
 const LINING_REACH := 0.006    # a lining vertex this close to cloth belongs to that cloth
 const LINING_CELL := 0.006     # spatial bucket size for that search
