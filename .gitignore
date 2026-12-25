@@ -14,3 +14,7 @@ shots/
 *_image_[0-9].png
 *_Image_[0-9].png
 sode_no_shirayuki_-_bleachrukiakuchiki_[0-9].png
+
+# pixelfx render output.
+pixelfx/records/
+pixelfx/sheets/
