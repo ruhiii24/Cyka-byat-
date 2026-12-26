@@ -143,10 +143,11 @@ def main():
     new_ibms = [list(M) for M in ibms]
     for parent_name, (child_name, pos) in list(SKIRT_TIPS.items()) + list(SLEEVE_TIPS.items()):
         p = name_to_joint[parent_name]
-        Rp, tp = bind_R[p], bind_T[p]
-        # Child keeps the parent's orientation; translation is expressed in the parent's frame.
-        d = sub(pos, tp)
-        local = mv([[Rp[j][i] for j in range(3)] for i in range(3)], d)
+        # bind_R is the parent's bind rotation (world -> bone gets its transpose); bind_T is its
+        # world bind position. Child keeps the parent orientation.
+        Rparent, tparent = bind_R[p], bind_T[p]
+        A = [[Rparent[j][i] for j in range(3)] for i in range(3)]  # world -> bone rotation
+        local = mv(A, sub(pos, tparent))
         child_node = len(nodes)
         nodes.append({"name": child_name, "translation": [round(v, 6) for v in local]})
         nodes[joints[p]].setdefault("children", []).append(child_node)
@@ -154,8 +155,8 @@ def main():
         joints.append(child_node)
         joint_names.append(child_name)
         name_to_joint[child_name] = new_joint
-        Rc = Rp
-        new_ibms.append(mat_from_rt(Rc, pos))
+        # Inverse bind matrix = [world->bone rotation | -rotation * bind position].
+        new_ibms.append(mat_from_rt(A, [-v for v in mv(A, pos)]))
         print(f"bone {child_name:14s} joint {new_joint:2d} parent {parent_name:8s} bind {[round(v, 3) for v in pos]}")
 
     # --- Reweight the mesh ------------------------------------------------------------------
