@@ -16,7 +16,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-SRC = sys.argv[1] if len(sys.argv) > 1 else "rukia_reaper_rigged_v4_lite.glb"
+SRC = sys.argv[1] if len(sys.argv) > 1 else "rukia_reaper_rigged_v5_lite.glb"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "out"
 
 d = open(SRC, "rb").read()

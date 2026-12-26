@@ -193,11 +193,12 @@ func _build_outfits() -> void:
 	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8
 	roll_pivot.add_child(outfit_holder)
 	rig.visible = false
-	# The reaper GLB is a light copy of rukia_reaper_rigged_v2.glb: the same texture and 30,647
-	# triangles instead of 255,406 so a phone can skin and draw her every frame. Its cloth bones
-	# (skirt.*.tip, sleeve.* and sleeve.*.tip) and the underarm gussets that join the robe to the
-	# sleeves are added by tools/build_reaper_v4.py.
-	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_v4_lite.glb"]]:
+	# The reaper GLB is a light copy of rukia_reaper_rigged_v2.glb: the same texture and about
+	# 30,650 triangles instead of 255,406 so a phone can skin and draw her every frame. Its cloth
+	# bones (skirt.*.tip, sleeve.* and sleeve.*.tip) and the underarm gussets that join the robe to
+	# the sleeves are added by tools/build_reaper_v4.py; v5 also moves the hand cloth on the hips
+	# to the arm bones and cuts it free of the robe (tools/fix_reaper_v5.py restores its gusset).
+	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_v5_lite.glb"]]:
 		var body: Node3D = (load(entry[1]) as PackedScene).instantiate()
 		body.scale = Vector3.ONE * OUT_SCALE
 		body.visible = entry[0] == outfit

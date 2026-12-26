@@ -1,6 +1,6 @@
 extends Node3D
 # --- Cloth motion for Rukia's outfits -------------------------------------------------------
-# The reaper model (rukia_reaper_rigged_v4_lite.glb) has cloth bones:
+# The reaper model (rukia_reaper_rigged_v5_lite.glb) has cloth bones:
 #   skirt.L / skirt.R / skirt.F / skirt.B      one root bone per skirt panel
 #   skirt.*.tip                                one bend bone down each panel
 #   sleeve.L / sleeve.R                        one root bone per wide sleeve
