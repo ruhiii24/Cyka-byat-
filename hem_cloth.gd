@@ -82,6 +82,15 @@ var _sleeve_tip_spring: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
 var _sleeve_tip_speed: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
 var _arm_prev: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _arm_started := false
+# Stride flap: the springs settle into one fixed lean at a steady run, so without a repeating
+# motion on top the cloth looks frozen. Angles are radians at full run.
+const FLAP_RATE := 11.6        # radians per second, one cycle per run stride (0.54 s)
+const SKIRT_FLAP := 0.07
+const SKIRT_TIP_FLAP := 0.12
+const SLEEVE_FLAP := 0.09
+const SLEEVE_TIP_FLAP := 0.15
+var _run_phase := 0.0
+
 # Shared motion state.
 var _last := Vector3.ZERO
 var _travel := Vector3.ZERO
@@ -164,6 +173,7 @@ func _swing(delta: float) -> void:
 	var turn := (travel - _travel) / maxf(delta, 0.0001)
 	_travel = travel
 	var moving := clampf(speed / REF_SPEED, 0.0, 1.0)
+	_run_phase += delta * FLAP_RATE * moving
 	var gravity := (inv * Vector3.DOWN).normalized()
 	var g2 := Vector2(gravity.x, gravity.z)
 	# Vertical speed is smoothed so a jump flares the hem and it settles after landing.
@@ -188,6 +198,9 @@ func _swing(delta: float) -> void:
 		_flare_v[p] *= exp(-FLARE_DAMPING * delta)
 		_flare[p] = clampf(_flare[p] + _flare_v[p] * delta, 0.0, 0.30)
 		var root_bend := _spring + out2 * (_flare[p] * 0.5)
+		# 0..1, so a panel only ever swings outward and never into the legs.
+		var flap := 0.5 + 0.5 * sin(_run_phase + p * PI * 0.5)
+		root_bend += out2 * (flap * SKIRT_FLAP * moving)
 		var root_basis := _set_bend(root, root_bend)
 
 		# Tip: lags more than the root and bends the lower hem.
@@ -200,7 +213,8 @@ func _swing(delta: float) -> void:
 		tip_want3 += out * (_air * TIP_AIR_FLARE + moving * RUN_FLARE)
 		tip_want3 += Vector3(sin(_phase * 0.9 + p * 1.7), 0.0, cos(_phase * 0.7 + p * 2.1)) * TIP_SWAY
 		_tip_spring[p] = _step_spring(_tip_spring[p], _tip_speed[p], Vector2(tip_want3.x, tip_want3.z), TIP_STIFFNESS, TIP_DAMPING, MAX_TIP, delta)
-		_set_bend(tip, _tip_spring[p], root_basis)
+		var tip_flap := 0.5 + 0.5 * sin(_run_phase + p * PI * 0.5 - 0.9)
+		_set_bend(tip, _tip_spring[p] + out2 * (tip_flap * SKIRT_TIP_FLAP * moving), root_basis)
 
 	# --- Sleeves: drag behind the arm swing and her own movement. ---
 	_swing_sleeves(delta, inv, local, gravity, g2, travel, moving)
@@ -224,7 +238,8 @@ func _swing_sleeves(delta: float, inv: Basis, _local: Vector3, _gravity: Vector3
 		want += Vector2(-travel.x, -travel.z) * SLEEVE_TRAIL * moving
 		want += Vector2(sin(_phase * 0.8 + s * 1.9), cos(_phase * 0.65 + s * 2.3)) * SLEEVE_SWAY
 		_sleeve_spring[s] = _step_spring(_sleeve_spring[s], _sleeve_speed[s], want, SLEEVE_STIFFNESS, SLEEVE_DAMPING, MAX_SLEEVE, delta)
-		var root_basis := _set_bend(root, _sleeve_spring[s])
+		var swing := sin(_run_phase + s * PI) * moving
+		var root_basis := _set_bend(root, _sleeve_spring[s] + Vector2(0.0, swing * SLEEVE_FLAP))
 
 		var tip := _sleeve_tips[s]
 		if tip.is_empty():
@@ -233,7 +248,8 @@ func _swing_sleeves(delta: float, inv: Basis, _local: Vector3, _gravity: Vector3
 		tip_want += Vector2(-travel.x, -travel.z) * SLEEVE_TRAIL * 0.7 * moving
 		tip_want += Vector2(sin(_phase * 0.75 + 1.3 + s * 1.7), cos(_phase * 0.6 + s * 2.6)) * SLEEVE_TIP_SWAY
 		_sleeve_tip_spring[s] = _step_spring(_sleeve_tip_spring[s], _sleeve_tip_speed[s], tip_want, SLEEVE_TIP_STIFFNESS, SLEEVE_TIP_DAMPING, MAX_SLEEVE_TIP, delta)
-		_set_bend(tip, _sleeve_tip_spring[s], root_basis)
+		var tip_swing := sin(_run_phase + s * PI - 0.9) * moving
+		_set_bend(tip, _sleeve_tip_spring[s] + Vector2(0.0, tip_swing * SLEEVE_TIP_FLAP), root_basis)
 
 func _step_spring(cur: Vector2, vel: Vector2, want: Vector2, stiff: float, damp: float, limit: float, delta: float) -> Vector2:
 	vel += (want - cur) * stiff * delta
