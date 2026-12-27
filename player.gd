@@ -193,12 +193,9 @@ func _build_outfits() -> void:
 	outfit_holder.position.y = OUT_FEET + 0.5 * OUT_SCALE - 0.8
 	roll_pivot.add_child(outfit_holder)
 	rig.visible = false
-	# The reaper GLB is a light copy of rukia_reaper_rigged_v2.glb: the same texture and 30,586
-	# triangles instead of 255,406 so a phone can skin and draw her every frame. Its cloth bones
-	# (skirt.*.tip, sleeve.* and sleeve.*.tip) are added by tools/build_reaper_v4.py; this v5
-	# also moves the hand cloth on the hips to the arm bones and cuts it free of the robe, and
-	# has no underarm gusset.
-	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_rigged_v5_lite.glb"]]:
+	# The reaper GLB is a 30,000 triangle copy of a T-pose model, rigged to the same bone names
+	# as the older reaper files with her arms lowered to the same rest angles.
+	for entry in [["school", "res://rukia_school_rigged.glb"], ["reaper", "res://rukia_reaper_v7_rigged.glb"]]:
 		var body: Node3D = (load(entry[1]) as PackedScene).instantiate()
 		body.scale = Vector3.ONE * OUT_SCALE
 		body.visible = entry[0] == outfit
@@ -226,14 +223,20 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	skel.add_child(holder)
 	var face: Node = preload("res://face.gd").new()
 	holder.add_child(face)
-	face.setup({
+	var features := {
 		"eye_l": Vector3(-0.057, 0.291, 0.126),
 		"eye_r": Vector3(0.057, 0.291, 0.126),
 		"eye_size": Vector2(0.052, 0.052),
 		"mouth": Vector3(0.0, 0.242, 0.139),
 		"mouth_w": 0.026,
 		"skin": Color("f2d6c6"),
-	}, skel, "head")
+	}
+	if id == "reaper":
+		# Her painted eyes sit lower and further back than the old positions.
+		features["eye_l"] = Vector3(-0.056, 0.251, 0.089)
+		features["eye_r"] = Vector3(0.056, 0.251, 0.089)
+		features["mouth"] = Vector3(0.0, 0.205, 0.110)
+	face.setup(features, skel, "head")
 	record["face"] = face
 	return record
 
@@ -605,7 +608,7 @@ func _biped_clips() -> Dictionary:
 			{"bone": "shin.R", "rot": [[0.0, Vector3(30, 0, 0)], [0.62, Vector3(30, 0, 0)]]},
 		]},
 		"sit_down": {"len": 0.5, "loop": false, "tracks": [
-			{"bone": "hips", "pos": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(0, -0.2, -0.03)]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(0, -0.125, -0.03)]]},
 			{"bone": "thigh.L", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(-84, 0, 4)]]},
 			{"bone": "thigh.R", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(-84, 0, -4)]]},
 			{"bone": "shin.L", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(86, 0, 0)]]},
@@ -614,7 +617,7 @@ func _biped_clips() -> Dictionary:
 			{"bone": "head", "rot": [[0.0, Vector3(0, 0, 0)], [0.5, Vector3(-2, 0, 0)]]},
 		]},
 		"sit_idle": {"len": 3.2, "loop": true, "tracks": [
-			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.2, -0.03)], [1.6, Vector3(0, -0.207, -0.03)], [3.2, Vector3(0, -0.2, -0.03)]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.125, -0.03)], [1.6, Vector3(0, -0.132, -0.03)], [3.2, Vector3(0, -0.125, -0.03)]]},
 			{"bone": "thigh.L", "rot": [[0.0, Vector3(-84, 0, 4)]], },
 			{"bone": "thigh.R", "rot": [[0.0, Vector3(-84, 0, -4)]]},
 			{"bone": "shin.L", "rot": [[0.0, Vector3(86, 0, 0)]]},
@@ -623,7 +626,7 @@ func _biped_clips() -> Dictionary:
 			{"bone": "head", "rot": [[0.0, Vector3(-2, 0, 0)], [1.0, Vector3(-4, 3, 0)], [2.2, Vector3(-1, -3, 0)], [3.2, Vector3(-2, 0, 0)]]},
 		]},
 		"stand_up": {"len": 0.36, "loop": false, "tracks": [
-			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.2, -0.03)], [0.36, Vector3(0, 0, 0)]]},
+			{"bone": "hips", "pos": [[0.0, Vector3(0, -0.125, -0.03)], [0.36, Vector3(0, 0, 0)]]},
 			{"bone": "thigh.L", "rot": [[0.0, Vector3(-84, 0, 4)], [0.36, Vector3(-6, 0, 2)]]},
 			{"bone": "thigh.R", "rot": [[0.0, Vector3(-84, 0, -4)], [0.36, Vector3(-6, 0, -2)]]},
 			{"bone": "shin.L", "rot": [[0.0, Vector3(86, 0, 0)], [0.36, Vector3(10, 0, 0)]]},
