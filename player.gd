@@ -235,7 +235,8 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 		# Her painted eyes sit lower and further back than the old positions.
 		features["eye_l"] = Vector3(-0.056, 0.251, 0.089)
 		features["eye_r"] = Vector3(0.056, 0.251, 0.089)
-		features["mouth"] = Vector3(0.0, 0.205, 0.110)
+		# No mouth: at the game's resolution it read as a black dot on her face.
+		features["show_mouth"] = false
 	face.setup(features, skel, "head")
 	record["face"] = face
 	return record

@@ -87,6 +87,9 @@ func _make_mouths(at: Vector3) -> void:
 		var pivot := Node3D.new()
 		pivot.position = at
 		add_child(pivot)
+		if not cfg.get("show_mouth", true):
+			_mouths[kind] = pivot   # left empty so set_mood still drives the eyelids
+			continue
 		if kind == "o":
 			var disc := MeshInstance3D.new()
 			var cyl := CylinderMesh.new()
