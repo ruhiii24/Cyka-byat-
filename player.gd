@@ -89,6 +89,8 @@ var _emote := ""
 var _sitting := false
 var _idle_time := 0.0
 var _lock_t := 0.0
+var _flash := ""       # a short reaction that outranks the movement mood ...
+var _flash_t := 0.0    # ... until this runs out
 var _mood := ""
 
 var fx_run: CPUParticles3D
@@ -232,9 +234,6 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 		"skin": Color("f2d6c6"),
 	}
 	if id == "reaper":
-		# Her painted eyes sit lower and further back than the old positions.
-		features["eye_l"] = Vector3(-0.056, 0.251, 0.089)
-		features["eye_r"] = Vector3(0.056, 0.251, 0.089)
 		# No mouth: at the game's resolution it read as a black dot on her face.
 		features["show_mouth"] = false
 		features["eye_decals"] = true   # expressions made from her own painted eyes
@@ -247,7 +246,7 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 # against it, and a lining under the hem is skinned to the feet. The hand cloth and the robe are
 # separate in the model now: the sleeve is weighted to the arm bones only, the robe below the
 # belt to the hips and skirt bones only, and the faces that used to bridge the two were cut out of
-# the mesh (see rukia_reaper_rigged_v2.glb), so a swinging arm can no longer pull the dress.
+# the mesh, so a swinging arm can no longer pull the dress.
 #
 #  - the lining under the hem takes the weights of the cloth it lies against, so it moves with
 #    the skirt instead of the boots.
@@ -447,12 +446,8 @@ func _play(clip: String, blend := 0.18) -> void:
 func _face() -> Node:
 	return _current().get("face", null)
 
-# A short reaction that outranks the movement mood until it runs out. Reaper only: the school
-# uniform's eyelids have no version of these.
-var _flash := ""
-var _flash_t := 0.0
-
 func flash_mood(m: String, seconds: float) -> void:
+	# Reaper only: the school uniform's eyelids have no version of these.
 	if outfit != "reaper":
 		return
 	_flash = m
