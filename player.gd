@@ -237,6 +237,7 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 		features["eye_r"] = Vector3(0.056, 0.251, 0.089)
 		# No mouth: at the game's resolution it read as a black dot on her face.
 		features["show_mouth"] = false
+		features["eye_decals"] = true   # expressions made from her own painted eyes
 	face.setup(features, skel, "head")
 	record["face"] = face
 	return record
@@ -446,7 +447,21 @@ func _play(clip: String, blend := 0.18) -> void:
 func _face() -> Node:
 	return _current().get("face", null)
 
+# A short reaction that outranks the movement mood until it runs out. Reaper only: the school
+# uniform's eyelids have no version of these.
+var _flash := ""
+var _flash_t := 0.0
+
+func flash_mood(m: String, seconds: float) -> void:
+	if outfit != "reaper":
+		return
+	_flash = m
+	_flash_t = seconds
+	_set_mood(m)
+
 func _set_mood(m: String) -> void:
+	if _flash_t > 0.0:
+		m = _flash
 	if _mood == m:
 		return
 	_mood = m
@@ -746,6 +761,7 @@ func _biped_clips() -> Dictionary:
 
 func _animate(delta: float, moving: bool, on_floor: bool) -> void:
 	_lock_t = maxf(_lock_t - delta, 0.0)
+	_flash_t = maxf(_flash_t - delta, 0.0)
 	_combo_t = maxf(_combo_t - delta, 0.0)
 	if _combo_t <= 0.0:
 		_combo = 0
@@ -942,6 +958,7 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		climbing = false
 		_end_roll()
+		flash_mood("sad", 2.5)
 	_update_shadow()
 
 	if climbing:
@@ -1020,6 +1037,7 @@ func _physics_process(delta: float) -> void:
 			model.rotation.y = atan2(-push.x, -push.z)
 			jumps_used = 2
 			far_jump = true
+			flash_mood("excited", 1.0)
 			buffer_t = 0.0
 			_burst(fx_djump, global_position + Vector3(0, 0.9, 0))
 

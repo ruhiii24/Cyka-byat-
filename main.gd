@@ -245,6 +245,8 @@ func _spawn_chest(pos: Vector3) -> void:
 	chest_node = c
 
 func _on_chest_opened() -> void:
+	if player_node != null:
+		player_node.call("flash_mood", "happy", 2.0)
 	_spawn_boss()
 
 func _spawn_boss() -> void:

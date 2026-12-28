@@ -124,6 +124,7 @@ func try_skill(id: String) -> bool:
 		return false
 	remaining[id] = SKILLS[id]["cd"]
 	player.call("swing", id)
+	player.call("flash_mood", "angry", 0.8)
 	if id == "slash":
 		_do_slash()
 	elif id == "tsukishiro":

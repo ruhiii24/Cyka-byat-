@@ -13,6 +13,14 @@ const PS1 := preload("res://ps1.gd")
 
 const MOUTHS := ["smile", "o", "frown"]
 
+# Painted-eye expressions (reaper): a patch draped over her own eyes, textured with versions of
+# those same eyes. Hidden for every mood not listed, so neutral is the model exactly as painted.
+const EYE_DATA := preload("res://face_reaper_data.gd")
+const EYE_MOODS := ["happy", "excited", "sad", "angry", "sleepy"]
+const EYE_BLINKS := ["neutral", "surprised", "excited", "sad", "angry"]   # moods with open eyes
+var _decal: MeshInstance3D = null
+var _decal_mats := {}
+
 var cfg := {}
 var skel: Skeleton3D
 var head := ""
@@ -38,10 +46,46 @@ func setup(p_cfg: Dictionary, p_skel: Skeleton3D, p_head: String) -> void:
 	# two eyes, mirrored around the face centre
 	var l: Vector3 = cfg["eye_l"]
 	var r: Vector3 = cfg["eye_r"]
-	for point in [l, r]:
-		_make_lid(head_rest.affine_inverse() * point)
+	if cfg.get("eye_decals", false):
+		_make_decal(head_rest.affine_inverse())
+	else:
+		for point in [l, r]:
+			_make_lid(head_rest.affine_inverse() * point)
 	_make_mouths(head_rest.affine_inverse() * (cfg["mouth"] as Vector3))
 	set_process(true)
+
+func _make_decal(to_bone: Transform3D) -> void:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for v in EYE_DATA.VERTS:
+		verts.append(to_bone * (v as Vector3))
+		normals.append((to_bone.basis * Vector3(v.x * 3.0, 0.0, 1.0)).normalized())
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array(EYE_DATA.UVS)
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array(EYE_DATA.TRIS)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_decal = MeshInstance3D.new()
+	_decal.mesh = mesh
+	_decal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_decal.visible = false
+	add_child(_decal)
+	# the same character material as her body, so the patch shades like the face around it
+	for kind in EYE_MOODS + ["blink"]:
+		_decal_mats[kind] = PS1.char_mat(load("res://face_reaper_%s.png" % kind) as Texture2D)
+
+func _update_decal() -> void:
+	var shown := _mood if EYE_MOODS.has(_mood) else ""
+	if _blink_left > 0.0 and EYE_BLINKS.has(_mood):
+		# half, closed, half: a lid that travels reads better than one that snaps shut
+		var p := 1.0 - _blink_left / BLINK_TIME
+		shown = "sleepy" if p < 0.25 or p > 0.7 else "blink"
+	_decal.visible = shown != ""
+	if shown != "":
+		_decal.material_override = _decal_mats[shown]
 
 func _lid_mat() -> ShaderMaterial:
 	return PS1.mat(cfg.get("skin", Color("f6ded0")))
@@ -166,3 +210,5 @@ func _process(delta: float) -> void:
 		var lash := _lashes[i]
 		if is_instance_valid(lash):
 			lash.visible = _lid > 0.25
+	if _decal != null:
+		_update_decal()
