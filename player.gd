@@ -41,6 +41,8 @@ const WALL_JUMP_OUT := 7.2
 const WALL_COOLDOWN := 0.22    # stops her re-grabbing the same wall right after a kick-off
 
 const SIT_AFTER := 8.0            # seconds of standing still before she sits down
+const HIP_AFTER := 2.5            # reaper: seconds standing before her hand goes to her hip
+const HIP_BLEND := 0.9            # seconds the hand takes to get there
 const RUN_SPEED := 4.2
 const EMOTES := ["wave", "dance", "cheer", "heart"]
 const COMBO_WINDOW := 0.9        # how soon a second slash turns into the backhand cut
@@ -213,7 +215,10 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	_clean_hem_weights(body, skel)
 	_paint(body)
 	record["skel"] = skel
-	record["anim"] = Anim.make_player(body, skel, _biped_clips())
+	var clips := _biped_clips()
+	if id == "reaper":
+		clips.merge(_reaper_idles(), true)   # posed for her arms; the school outfit keeps its own
+	record["anim"] = Anim.make_player(body, skel, clips)
 	# The kimono stays one weighted mesh: hem_cloth.gd swings the skirt bones it already has
 	# instead of cutting the garment into a second mesh, which left holes at the waist.
 	var hem: Node = preload("res://hem_cloth.gd").new()
@@ -539,6 +544,29 @@ func play_emote(id: String) -> bool:
 
 # --- Animation ------------------------------------------------------------------
 
+func _reaper_idles() -> Dictionary:
+	# Two standing poses: relaxed as soon as she stops, then her left hand settles on her hip. Both
+	# breathe on the same 2.6 s cycle.
+	var right := [
+		{"bone": "upper_arm.R", "rot": [[0.0, Vector3(7, -17, 16)], [1.3, Vector3(8, -17, 17)], [2.6, Vector3(7, -17, 16)]]},
+		{"bone": "forearm.R", "rot": [[0.0, Vector3(-31, 8, 5)], [2.6, Vector3(-31, 8, 5)]]},
+		{"bone": "hips", "pos": [[0.0, Vector3.ZERO], [1.3, Vector3(0, -0.008, 0)], [2.6, Vector3.ZERO]]},
+	]
+	return {
+		"idle": {"len": 2.6, "loop": true, "tracks": right + [
+			{"bone": "chest", "rot": [[0.0, Vector3.ZERO], [1.3, Vector3(1.6, 0, 0)], [2.6, Vector3.ZERO]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, 0, 3)], [0.9, Vector3(1, 4, 4)], [1.9, Vector3(-1, -3, 2)], [2.6, Vector3(0, 0, 3)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(7, 17, -16)], [1.3, Vector3(8, 17, -17)], [2.6, Vector3(7, 17, -16)]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3(-31, -8, -5)], [2.6, Vector3(-31, -8, -5)]]},
+		]},
+		"idle_hip": {"len": 2.6, "loop": true, "tracks": right + [
+			{"bone": "chest", "rot": [[0.0, Vector3(-2, 0, 0)], [1.3, Vector3(-0.5, 0, 0)], [2.6, Vector3(-2, 0, 0)]]},
+			{"bone": "head", "rot": [[0.0, Vector3(0, -4, -4)], [0.9, Vector3(1, 0, -3)], [1.9, Vector3(-1, -7, -5)], [2.6, Vector3(0, -4, -4)]]},
+			{"bone": "upper_arm.L", "rot": [[0.0, Vector3(1, 10, 4)], [1.3, Vector3(2, 10, 4)], [2.6, Vector3(1, 10, 4)]]},
+			{"bone": "forearm.L", "rot": [[0.0, Vector3(-32, -8, -50)], [2.6, Vector3(-32, -8, -50)]]},
+		]},
+	}
+
 func _biped_clips() -> Dictionary:
 	var Z := Vector3.ZERO
 	return {
@@ -788,6 +816,8 @@ func _animate(delta: float, moving: bool, on_floor: bool) -> void:
 		want = "sit_idle"
 	elif moving:
 		want = "run" if speed > RUN_SPEED else "walk"
+	elif outfit == "reaper" and _idle_time > HIP_AFTER and _idle_time <= SIT_AFTER:
+		want = "idle_hip"
 	elif _idle_time > SIT_AFTER:
 		_sitting = true
 		_play("sit_down", 0.2)
@@ -803,7 +833,7 @@ func _animate(delta: float, moving: bool, on_floor: bool) -> void:
 		_play("stand_up", 0.12)
 		want = "stand_up"
 
-	if want == "idle":
+	if want == "idle" or want == "idle_hip":
 		_set_mood("sleepy" if _sitting else "neutral")
 	elif want == "jump":
 		_set_mood("surprised")
@@ -815,7 +845,7 @@ func _animate(delta: float, moving: bool, on_floor: bool) -> void:
 		_set_mood("sleepy")
 	else:
 		_set_mood("neutral")
-	_play(want)
+	_play(want, HIP_BLEND if want == "idle_hip" else 0.18)
 
 	if _emote != "":
 		var anim := _current().get("anim", null) as AnimationPlayer
