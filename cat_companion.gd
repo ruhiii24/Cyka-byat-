@@ -137,18 +137,6 @@ func _build_model() -> void:
 		}, skel, "head")
 		_play("idle")
 
-	# The sun rakes low across the island, so her painted fur and cream bib would sit in blue
-	# shadow and read as grey. A small warm light travels with her (1998 games did the same for
-	# their heroes) and keeps the ginger orange from every angle.
-	var fill := OmniLight3D.new()
-	fill.light_color = Color(1.0, 0.88, 0.7)
-	fill.light_energy = 0.8
-	fill.omni_range = 2.6
-	fill.omni_attenuation = 1.4
-	fill.shadow_enabled = false
-	fill.position = Vector3(0, 1.0, -0.8)
-	model.add_child(fill)
-
 func _first_mesh(n: Node) -> MeshInstance3D:
 	if n is MeshInstance3D:
 		return n
@@ -177,7 +165,15 @@ func _apply_painted_material(mi: MeshInstance3D) -> void:
 		var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
 		if src == null or src.albedo_texture == null:
 			continue
-		mi.set_surface_override_material(i, PS1.char_mat(src.albedo_texture))
+		# His own copy, so turning his shine down leaves Rukia's material alone. His ginger is
+		# much paler than her black kimono, and her lift and rim light make it look lit from inside.
+		var mat := PS1.char_mat(src.albedo_texture).duplicate() as ShaderMaterial
+		mat.set_shader_parameter("lift", 0.0)
+		mat.set_shader_parameter("rim", 0.08)
+		mat.set_shader_parameter("fill", 0.06)
+		mat.set_shader_parameter("brightness", 0.95)
+		mat.set_shader_parameter("sun_gain", 1.35)
+		mi.set_surface_override_material(i, mat)
 
 # --- Clips --------------------------------------------------------------------
 # Every clip is baked into cat_rigged.glb (walk, trot, run, hop, idle, sit_down, sit_idle,
