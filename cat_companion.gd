@@ -4,8 +4,7 @@ extends CharacterBody3D
 # company, so the only job here is "stay close and be cute".
 #
 # She is a real four-legged animal: cat_rigged.glb carries a Skeleton3D with four jointed legs,
-# paws, a tail chain, spine, neck, head and ears. Her painted head is the original sculpt; the
-# standing body was built around it. Every step below comes from leg curves, not from sliding a
+# paws, a tail chain, spine, neck, head and ears. The body is the user's own cat model. Every step below comes from leg curves, not from sliding a
 # statue about: a four-beat walk, a diagonal trot, a bunched gallop, and a sit when you stand still.
 
 const SPEED := 6.2
@@ -113,11 +112,11 @@ func _build_model() -> void:
 		face = preload("res://face.gd").new()
 		holder.add_child(face)
 		face.setup({
-			"eye_l": Vector3(-0.094, 0.662, 0.262),
-			"eye_r": Vector3(0.094, 0.662, 0.262),
-			"eye_size": Vector2(0.040, 0.024),
-			"mouth": Vector3(0.0, 0.588, 0.300),
-			"mouth_w": 0.021,
+			"eye_l": Vector3(0.019, 0.703, 0.505),
+			"eye_r": Vector3(0.130, 0.703, 0.492),
+			"eye_size": Vector2(0.072, 0.068),
+			"mouth": Vector3(0.075, 0.640, 0.530),
+			"show_mouth": false,   # the model has its mouth painted on
 			"skin": Color("d99055"),
 			"ink": Color("2a1a12"),
 		}, skel, "head")
@@ -507,7 +506,7 @@ func _cat_clips() -> Dictionary:
 
 	# --- sit: she settles into a loaf - front legs tucked, haunches folded, tail curled round
 	clips["sit_down"] = {"len": 0.55, "loop": false, "tracks": [
-		{"bone": "hips", "pos": [[0.0, Z], [0.55, Vector3(0, -0.115, -0.01)]]},
+		{"bone": "hips", "pos": [[0.0, Z], [0.55, Vector3(0, -0.08, -0.01)]]},
 		{"bone": "hips", "rot": [[0.0, Z], [0.55, Vector3(-4, 0, 0)]]},
 		{"bone": "upperleg.L", "rot": [[0.0, Z], [0.55, Vector3(22, 0, 6)]]},
 		{"bone": "upperleg.R", "rot": [[0.0, Z], [0.55, Vector3(22, 0, -6)]]},
@@ -530,7 +529,7 @@ func _cat_clips() -> Dictionary:
 	]}
 
 	clips["sit_idle"] = {"len": 3.8, "loop": true, "tracks": [
-		{"bone": "hips", "pos": [[0.0, Vector3(0, -0.115, -0.01)], [1.9, Vector3(0, -0.121, -0.01)], [3.8, Vector3(0, -0.115, -0.01)]]},
+		{"bone": "hips", "pos": [[0.0, Vector3(0, -0.08, -0.01)], [1.9, Vector3(0, -0.086, -0.01)], [3.8, Vector3(0, -0.08, -0.01)]]},
 		{"bone": "hips", "rot": [[0.0, Vector3(-4, 0, 0)]]},
 		{"bone": "upperleg.L", "rot": [[0.0, Vector3(22, 0, 6)]]},
 		{"bone": "upperleg.R", "rot": [[0.0, Vector3(22, 0, -6)]]},
@@ -556,7 +555,7 @@ func _cat_clips() -> Dictionary:
 	]}
 
 	clips["stand_up"] = {"len": 0.38, "loop": false, "tracks": [
-		{"bone": "hips", "pos": [[0.0, Vector3(0, -0.115, -0.01)], [0.38, Z]]},
+		{"bone": "hips", "pos": [[0.0, Vector3(0, -0.08, -0.01)], [0.38, Z]]},
 		{"bone": "hips", "rot": [[0.0, Vector3(-4, 0, 0)], [0.38, Z]]},
 		{"bone": "upperleg.L", "rot": [[0.0, Vector3(22, 0, 6)], [0.38, Z]]},
 		{"bone": "upperleg.R", "rot": [[0.0, Vector3(22, 0, -6)], [0.38, Z]]},
@@ -580,7 +579,7 @@ func _cat_clips() -> Dictionary:
 
 	# --- asleep: chin down, ears slack, tail wrapped, slow deep breathing
 	clips["sleep"] = {"len": 4.4, "loop": true, "tracks": [
-		{"bone": "hips", "pos": [[0.0, Vector3(0, -0.125, -0.01)], [2.2, Vector3(0, -0.131, -0.01)], [4.4, Vector3(0, -0.125, -0.01)]]},
+		{"bone": "hips", "pos": [[0.0, Vector3(0, -0.1, -0.01)], [2.2, Vector3(0, -0.106, -0.01)], [4.4, Vector3(0, -0.1, -0.01)]]},
 		{"bone": "hips", "rot": [[0.0, Vector3(-6, 0, 0)]]},
 		{"bone": "thigh.L", "rot": [[0.0, Vector3(-34, 0, 10)]]},
 		{"bone": "thigh.R", "rot": [[0.0, Vector3(-34, 0, -10)]]},
