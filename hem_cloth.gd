@@ -62,6 +62,18 @@ const SLEEVE_TIP_GRAVITY := 0.12
 const SLEEVE_TIP_SWAY := 0.035
 const MAX_SLEEVE_TIP := 0.32
 
+# Collision. The skirt is treated as a cone round the hips and each leg as a thick line from hip
+# to knee to foot; a panel is never allowed to hang further in than the leg reaches. Numbers are in
+# the model's own units, measured off the reaper mesh: per panel (L, R, F, B), how far the cloth
+# stands out at CONE_TOP and how much further for every unit lower.
+const CONE_TOP := -0.15
+const CONE_AT_TOP := [0.116, 0.116, 0.113, 0.093]
+const CONE_SLOPE := [0.47, 0.47, 0.24, 0.32]
+const HEM_BOTTOM := -0.36    # below this there is no cloth to run into
+const LEG_RADIUS := 0.05
+const MAX_PUSH := 0.5        # radians
+const SLEEVE_INWARD := 0.04  # how far a sleeve may swing in toward her body, radians
+
 var _skel: Skeleton3D = null
 var _roots: Array[Dictionary] = []      # 4 skirt root entries (one per panel)
 var _tips: Array[Dictionary] = []       # 4 skirt tip entries, may be empty dictionaries
@@ -201,6 +213,8 @@ func _swing(delta: float) -> void:
 		# 0..1, so a panel only ever swings outward and never into the legs.
 		var flap := 0.5 + 0.5 * sin(_run_phase + p * PI * 0.5)
 		root_bend += out2 * (flap * SKIRT_FLAP * moving)
+		var floor_bend := _leg_floor(p, root)
+		root_bend += out2 * maxf(floor_bend - root_bend.dot(out2), 0.0)
 		var root_basis := _set_bend(root, root_bend)
 
 		# Tip: lags more than the root and bends the lower hem.
@@ -214,7 +228,10 @@ func _swing(delta: float) -> void:
 		tip_want3 += Vector3(sin(_phase * 0.9 + p * 1.7), 0.0, cos(_phase * 0.7 + p * 2.1)) * TIP_SWAY
 		_tip_spring[p] = _step_spring(_tip_spring[p], _tip_speed[p], Vector2(tip_want3.x, tip_want3.z), TIP_STIFFNESS, TIP_DAMPING, MAX_TIP, delta)
 		var tip_flap := 0.5 + 0.5 * sin(_run_phase + p * PI * 0.5 - 0.9)
-		_set_bend(tip, _tip_spring[p] + out2 * (tip_flap * SKIRT_TIP_FLAP * moving), root_basis)
+		var tip_bend := _tip_spring[p] + out2 * (tip_flap * SKIRT_TIP_FLAP * moving)
+		# The tip hangs on top of the root, so the two added together must clear the leg.
+		tip_bend += out2 * maxf(floor_bend - (root_bend + tip_bend).dot(out2), 0.0)
+		_set_bend(tip, tip_bend, root_basis)
 
 	# --- Sleeves: drag behind the arm swing and her own movement. ---
 	_swing_sleeves(delta, inv, local, gravity, g2, travel, moving)
@@ -239,7 +256,9 @@ func _swing_sleeves(delta: float, inv: Basis, _local: Vector3, _gravity: Vector3
 		want += Vector2(sin(_phase * 0.8 + s * 1.9), cos(_phase * 0.65 + s * 2.3)) * SLEEVE_SWAY
 		_sleeve_spring[s] = _step_spring(_sleeve_spring[s], _sleeve_speed[s], want, SLEEVE_STIFFNESS, SLEEVE_DAMPING, MAX_SLEEVE, delta)
 		var swing := sin(_run_phase + s * PI) * moving
-		var root_basis := _set_bend(root, _sleeve_spring[s] + Vector2(0.0, swing * SLEEVE_FLAP))
+		var side_out := 1.0 if s == 0 else -1.0   # which way is away from her body
+		var root_bend := _outside_body(_sleeve_spring[s] + Vector2(0.0, swing * SLEEVE_FLAP), side_out)
+		var root_basis := _set_bend(root, root_bend)
 
 		var tip := _sleeve_tips[s]
 		if tip.is_empty():
@@ -249,7 +268,46 @@ func _swing_sleeves(delta: float, inv: Basis, _local: Vector3, _gravity: Vector3
 		tip_want += Vector2(sin(_phase * 0.75 + 1.3 + s * 1.7), cos(_phase * 0.6 + s * 2.6)) * SLEEVE_TIP_SWAY
 		_sleeve_tip_spring[s] = _step_spring(_sleeve_tip_spring[s], _sleeve_tip_speed[s], tip_want, SLEEVE_TIP_STIFFNESS, SLEEVE_TIP_DAMPING, MAX_SLEEVE_TIP, delta)
 		var tip_swing := sin(_run_phase + s * PI - 0.9) * moving
-		_set_bend(tip, _sleeve_tip_spring[s] + Vector2(0.0, tip_swing * SLEEVE_TIP_FLAP), root_basis)
+		var tip_bend := _sleeve_tip_spring[s] + Vector2(0.0, tip_swing * SLEEVE_TIP_FLAP)
+		_set_bend(tip, _outside_body(root_bend + tip_bend, side_out) - root_bend, root_basis)
+
+func _outside_body(bend: Vector2, side_out: float) -> Vector2:
+	bend.x = side_out * maxf(bend.x * side_out, -SLEEVE_INWARD)
+	return bend
+
+# The least outward swing (radians, can be negative) that keeps a skirt panel outside the legs as
+# they are posed right now. -MAX_PUSH means nothing is near it.
+func _leg_floor(p: int, root: Dictionary) -> float:
+	var hips: int = root["parent"]
+	# the cone is measured off the reaper's long hem; the school skirt has no tip bones and is
+	# left as it was
+	if hips < 0 or _tips[p].is_empty():
+		return -MAX_PUSH
+	# into the hips' own frame, so a bob, a lean or sitting down does not count as a leg moving
+	var to_hips := _skel.get_bone_global_rest(hips) * _skel.get_bone_global_pose(hips).affine_inverse()
+	var pivot_y := _skel.get_bone_global_rest(int(root["idx"])).origin.y
+	var out: Vector3 = PANEL_OUT[p]
+	var need := -MAX_PUSH
+	for side in ["L", "R"]:
+		# a side panel only meets the leg on its own side
+		if (p == 0 and side == "R") or (p == 1 and side == "L"):
+			continue
+		var thigh := _skel.find_bone("thigh." + side)
+		var shin := _skel.find_bone("shin." + side)
+		var foot := _skel.find_bone("foot." + side)
+		if thigh < 0 or shin < 0 or foot < 0:
+			continue
+		var hip_at := to_hips * _skel.get_bone_global_pose(thigh).origin
+		var knee_at := to_hips * _skel.get_bone_global_pose(shin).origin
+		var foot_at := to_hips * _skel.get_bone_global_pose(foot).origin
+		for point in [hip_at.lerp(knee_at, 0.6), knee_at, knee_at.lerp(foot_at, 0.5), foot_at]:
+			var at: Vector3 = point
+			var drop := pivot_y - at.y
+			if at.y < HEM_BOTTOM or drop < 0.04:
+				continue
+			var cloth: float = CONE_AT_TOP[p] + CONE_SLOPE[p] * (CONE_TOP - at.y)
+			need = maxf(need, asin(clampf((at.dot(out) + LEG_RADIUS - cloth) / drop, -0.95, 0.95)))
+	return minf(need, MAX_PUSH)
 
 func _step_spring(cur: Vector2, vel: Vector2, want: Vector2, stiff: float, damp: float, limit: float, delta: float) -> Vector2:
 	vel += (want - cur) * stiff * delta
