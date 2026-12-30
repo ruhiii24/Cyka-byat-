@@ -1,5 +1,5 @@
 extends CharacterBody3D
-# Orange tabby cat: the guide who trots after the player, hops up the ledges the player jumps
+# Coco, the orange tabby: the guide who trots after the player, hops up the ledges the player jumps
 # onto, sits down when you stop, and meows now and then. Never fights and never blocks you - she is
 # company, so the only job here is "stay close and be cute".
 #
@@ -33,7 +33,14 @@ const CAT_FACE := PI            # sculpted looking +Z, and the game's forward is
 
 const MEOW_Y := 1.15
 
-const MEOWS := ["meow", "meow ♪", "mrrp", "prrrt", "mew"]
+const MEOWS := ["meow", "meow ♪", "mew", "meow?"]
+const MEOW_SOUNDS := [
+	preload("res://sounds/coco_meow1.wav"),
+	preload("res://sounds/coco_meow2.wav"),
+	preload("res://sounds/coco_meow3.wav"),
+]
+const MRRP_SOUND := preload("res://sounds/coco_mrrp.wav")
+const PURR_SOUND := preload("res://sounds/coco_purr.wav")
 
 const PS1 := preload("res://ps1.gd")
 
@@ -47,6 +54,10 @@ var face: Node3D
 var meow: Label3D
 var meow_t := 0.0
 var meow_tween: Tween = null
+var voice: AudioStreamPlayer3D
+var purr: AudioStreamPlayer3D
+var _purring := false
+var _fx_t := 0.0
 var hop_t := 0.0
 var lean := 0.0
 var face_yaw := 0.0
@@ -69,6 +80,7 @@ func _ready() -> void:
 	add_child(cs)
 
 	_build_model()
+	_build_voice()
 
 	meow = Label3D.new()
 	meow.text = "meow"
@@ -115,13 +127,13 @@ func _build_model() -> void:
 		face = preload("res://face.gd").new()
 		holder.add_child(face)
 		face.setup({
-			"eye_l": Vector3(0.019, 0.703, 0.505),
-			"eye_r": Vector3(0.130, 0.703, 0.492),
-			"eye_size": Vector2(0.072, 0.068),
+			"eye_l": Vector3(0.0165, 0.710, 0.505),
+			"eye_r": Vector3(0.1345, 0.710, 0.470),
+			"eye_size": Vector2(0.094, 0.082),
 			"mouth": Vector3(0.075, 0.640, 0.530),
 			"show_mouth": false,   # the model has its mouth painted on
-			"skin": Color("d99055"),
-			"ink": Color("2a1a12"),
+			"skin": Color("bf733f"),
+			"ink": Color("100600"),
 		}, skel, "head")
 		_play("idle")
 
@@ -275,18 +287,22 @@ func react(id: String) -> void:
 	if anim == null:
 		return
 	_rest = ""
+	_fx_t = 0.0
 	match id:
 		"wave":
 			_reaction = "greet"
 			_say_meow()
 		"dance":
 			_reaction = "purr"
-			_say_meow()
+			_say_meow(MRRP_SOUND, "mrrp ♪")
+			_hearts(2)
 		"cheer":
 			_reaction = "hop"
+			_say_meow(MRRP_SOUND, "prrrt!")
 		"heart":
 			_reaction = "purr"
-			_say_meow()
+			_say_meow(MRRP_SOUND, "prrr ♥")
+			_hearts(5)
 		_:
 			_reaction = "greet"
 	_reaction_t = 1.6
@@ -314,6 +330,7 @@ func _process(delta: float) -> void:
 	if _reaction_t <= 0.0:
 		_reaction = ""
 	_lock_t = maxf(_lock_t - delta, 0.0)
+	_ambience(delta)
 
 	if _reaction != "":
 		_play(_reaction, 0.15)
@@ -346,26 +363,92 @@ func _process(delta: float) -> void:
 	else:
 		_play("idle", 0.25)
 
+	# Eyes stay fully open while he is awake; only blinks and sleep cover them.
 	if face != null:
-		var sleepy := _rest == "sleep"
-		face.call("set_mood", "sleepy" if sleepy else "happy")
+		face.call("set_mood", "sleepy" if _rest == "sleep" else "neutral")
 
 	meow_t -= delta
-	if meow_t <= 0.0:
+	if meow_t <= 0.0 and _rest != "sleep":
 		_say_meow()
 		meow_t = randf_range(MEOW_MIN, MEOW_MAX)
 
-func _say_meow() -> void:
+# --- Voice and effects --------------------------------------------------------
+
+func _build_voice() -> void:
+	voice = _speaker(0.0)
+	purr = _speaker(-6.0)
+	purr.stream = PURR_SOUND
+	purr.finished.connect(func() -> void:
+		if _purring:
+			purr.play())
+
+func _speaker(volume: float) -> AudioStreamPlayer3D:
+	var p := AudioStreamPlayer3D.new()
+	p.unit_size = 8.0
+	p.max_distance = 35.0
+	p.volume_db = volume
+	p.position = Vector3(0, 0.7, 0)
+	add_child(p)
+	return p
+
+# He purrs while sitting, sleeping or being loved, and drifts little z's or hearts.
+func _ambience(delta: float) -> void:
+	var want := _rest != "" or _reaction == "purr"
+	if want != _purring:
+		_purring = want
+		if want:
+			purr.play()
+		else:
+			purr.stop()
+	_fx_t -= delta
+	if _fx_t > 0.0:
+		return
+	if _rest == "sleep":
+		_float_fx("z", Color(0.8, 0.88, 1.0))
+		_fx_t = 1.2
+	elif _reaction == "purr":
+		_float_fx("♥", Color(1.0, 0.45, 0.6))
+		_fx_t = 0.35
+
+func _hearts(count: int) -> void:
+	for i in count:
+		_float_fx("♥", Color(1.0, 0.45, 0.6))
+
+# One small symbol that pops up over his head, drifts up and fades.
+func _float_fx(symbol: String, color: Color) -> void:
+	var fx := Label3D.new()
+	fx.text = symbol
+	fx.font_size = 64
+	fx.outline_size = 14
+	fx.pixel_size = 0.004
+	fx.modulate = color
+	fx.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	fx.no_depth_test = true
+	fx.position = Vector3(randf_range(-0.3, 0.3), randf_range(0.85, 1.05), 0)
+	add_child(fx)
+	var time := randf_range(1.0, 1.5)
+	var tw := fx.create_tween()
+	tw.tween_property(fx, "position", fx.position + Vector3(randf_range(-0.25, 0.25), 0.6, 0), time)
+	tw.parallel().tween_property(fx, "modulate:a", 0.0, time * 0.4).set_delay(time * 0.6)
+	tw.parallel().tween_property(fx, "outline_modulate:a", 0.0, time * 0.4).set_delay(time * 0.6)
+	tw.tween_callback(fx.queue_free)
+
+func _say_meow(sound: AudioStream = null, words := "") -> void:
 	if meow == null:
 		return
-	meow.text = MEOWS[randi() % MEOWS.size()]
+	voice.stream = sound if sound != null else MEOW_SOUNDS[randi() % MEOW_SOUNDS.size()]
+	voice.pitch_scale = randf_range(0.94, 1.08)
+	voice.play()
+	meow.text = words if words != "" else String(MEOWS[randi() % MEOWS.size()])
 	meow.position.y = MEOW_Y
 	meow.modulate = Color(1, 1, 1, 0)
 	meow.visible = true
 	if meow_tween != null and meow_tween.is_valid():
 		meow_tween.kill()
+	meow.scale = Vector3.ONE * 0.4
 	meow_tween = create_tween()
 	meow_tween.tween_property(meow, "modulate:a", 1.0, 0.2)
+	meow_tween.parallel().tween_property(meow, "scale", Vector3.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	meow_tween.parallel().tween_property(meow, "position:y", MEOW_Y + 0.4, 1.3)
 	meow_tween.tween_property(meow, "modulate:a", 0.0, 0.5)
 	meow_tween.tween_callback(func() -> void: meow.visible = false)

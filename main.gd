@@ -35,7 +35,7 @@ const FLOORS := [
 		"lines": [
 			"The guardian shatters into dust.",
 			"She tucks the key into her pocket. It hums, just a little.",
-			"The cat meows once, then trots ahead.\n\nThe air turns purple.",
+			"Coco meows once, then trots ahead.\n\nThe air turns purple.",
 		],
 	},
 	{
@@ -49,7 +49,7 @@ const FLOORS := [
 		"boss": "Hollow Hound",
 		"lines": [
 			"The big one falls, and floor two goes quiet.",
-			"The cat is sitting on the last chest, tail flicking.\n\nShe is not scared. She is waiting.",
+			"Coco is sitting on the last chest, tail flicking.\n\nHe is not scared. He is waiting.",
 			"Somewhere below, something heavy shifts in its sleep.",
 		],
 	},
@@ -87,11 +87,11 @@ var boss_alive := false
 # The opening, before Floor 1: eating with the cat, the kidnapping, and the sword.
 # Line 4 hands over the sword, line 5 changes her outfit to the reaper.
 const INTRO_LINES := [
-	"A quiet afternoon on the island.\n\nJust her, a picnic blanket, and an orange cat.",
+	"A quiet afternoon on the island.\n\nJust her, a picnic blanket, and Coco, her orange cat.",
 	"Then the sky cracked open.",
 	"Hollows. The white masks. They took him — pulled him through a door that shouldn't exist.",
 	"One stayed behind.\n\nIt turned, and came for her.",
-	"The cat padded up and dropped something at her feet.\n\nA sword, white as snow.",
+	"Coco padded up and dropped something at her feet.\n\nA sword, white as snow.",
 	"The uniform went cold, then black.\n\nHer hand closed around the hilt. She was a reaper now.",
 ]
 
