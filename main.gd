@@ -552,7 +552,7 @@ func _add_environment() -> void:
 	sun.light_color = Color("e6d2ae")
 	sun.light_energy = 0.78   # under 1.0 keeps the lit side off the clipping point
 	sun.shadow_enabled = true
-	sun.shadow_blur = 0.0   # hard, aliased PS1 shadows
+	sun.shadow_blur = 1.5   # soft edges on the low sun's long shadows
 	# One shadow pass (not four cascades) out to 48 m. The old 120 m four-cascade
 	# setup drew every shadow caster four times each frame, the biggest phone cost.
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
