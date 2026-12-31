@@ -11,14 +11,12 @@ extends Node3D
 # Each bone carries a weight at its far end that lives in world space. The weight keeps its own
 # momentum (so cloth overshoots, settles, swings on a turn and lags on a start), is pulled back
 # toward where the animation would hold it, and is then kept outside the legs and body.
-# The school model has no tip bones, so whatever a rig does not have is quietly skipped.
 
 const SKIRT_ROOTS := ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]
 const SKIRT_TIPS := ["skirt.L.tip", "skirt.R.tip", "skirt.F.tip", "skirt.B.tip"]
 const SKIRT_FALLBACK := [19, 23, 24, 25]
 const SLEEVE_ROOTS := ["sleeve.L", "sleeve.R"]
 const SLEEVE_TIPS := ["sleeve.L.tip", "sleeve.R.tip"]
-# Outward direction of each panel in the skeleton's own space (it faces +Z).
 # Outward direction of each panel in the skeleton's own space (it faces +Z).
 const PANEL_OUT := [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]
 
