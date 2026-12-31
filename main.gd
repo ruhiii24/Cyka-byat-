@@ -409,7 +409,9 @@ void vertex() {
 	VERTEX.x += sin(TIME * 1.6 + wp.x * 0.7 + wp.z * 0.5) * 0.14 * UV.y;
 }
 void fragment() {
-	ALBEDO = mix(base_color, tip_color, UV.y);
+	// Ambient occlusion: little light gets down between the blades, so the roots are darker.
+	float ao = mix(0.45, 1.0, smoothstep(0.0, 0.65, UV.y));
+	ALBEDO = mix(base_color, tip_color, UV.y) * ao;
 }
 """
 	var gmat := ShaderMaterial.new()
