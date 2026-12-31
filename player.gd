@@ -213,6 +213,14 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	if skel == null:
 		return record
 	_clean_hem_weights(body, skel)
+	if preload("res://ahoge.gd").add(id, body, skel):
+		var bounce: SkeletonModifier3D = preload("res://spring_chain.gd").new()
+		bounce.set("bones", PackedStringArray(["ahoge.1", "ahoge.2"]))
+		bounce.set("stiffness", 110.0)
+		bounce.set("drag", 5.0)
+		bounce.set("limit", 0.35)
+		bounce.set("carry", 0.8)
+		skel.add_child.call_deferred(bounce)   # deferred so it runs after the foot IK
 	_paint(body)
 	record["skel"] = skel
 	var feet_ik: SkeletonModifier3D = preload("res://foot_ik.gd").new()

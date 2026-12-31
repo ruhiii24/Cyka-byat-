@@ -124,6 +124,13 @@ func _build_model() -> void:
 		var look: SkeletonModifier3D = preload("res://cat_look.gd").new()
 		look.set("cat", self)
 		skel.add_child(look)   # he looks up at her
+		var tail: SkeletonModifier3D = preload("res://spring_chain.gd").new()
+		tail.set("bones", PackedStringArray(["tail.1", "tail.2", "tail.3", "tail.4", "tail.5", "tail.6"]))
+		tail.set("stiffness", 120.0)
+		tail.set("drag", 9.0)
+		tail.set("limit", 0.22)
+		tail.set("floor_node", self)
+		skel.add_child(tail)
 		var holder := BoneAttachment3D.new()
 		holder.bone_name = "head"
 		skel.add_child(holder)
