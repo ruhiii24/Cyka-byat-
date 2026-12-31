@@ -49,6 +49,8 @@ group_uniforms;
 group_uniforms general_uniforms;
 uniform bool flat_terrain_normals = false;
 uniform vec4 floor_color : source_color = vec4(0.1725, 0.2039, 0.1412, 1.0);  // #2C3424
+// Soft light and dark patches around that colour. 0 gives the old flat floor.
+uniform float noise_amount : hint_range(0.0, 1.0) = 0.75;
 group_uniforms;
 
 // Varyings & Types
@@ -56,6 +58,21 @@ group_uniforms;
 varying vec3 v_vertex;
 varying float v_vertex_xz_dist;
 varying vec3 v_camera_pos;
+
+// Cheap smooth noise from world position, 0..1, no texture needed.
+float ground_hash(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+
+float ground_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(ground_hash(i), ground_hash(i + vec2(1.0, 0.0)), f.x),
+			mix(ground_hash(i + vec2(0.0, 1.0)), ground_hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 
 ////////////////////////
 // Vertex
@@ -263,7 +280,11 @@ void fragment() {
 		BINORMAL = normalize(cross(NORMAL, TANGENT));
 	}
 
-	// Flat floor colour, unshaded so no light changes it.
-	ALBEDO = floor_color.rgb;
+	// Floor colour, unshaded so no light changes it: broad patches plus a finer grain that fades
+	// out with distance so it does not shimmer.
+	float near = 1.0 - smoothstep(14.0, 36.0, distance(v_vertex, v_camera_pos));
+	float patches = ground_noise(v_vertex.xz * 0.22) - 0.5;
+	float grain = (ground_noise(v_vertex.xz * 1.7 + 31.0) - 0.5) * near;
+	ALBEDO = floor_color.rgb * (1.0 + (patches * 0.7 + grain * 0.5) * noise_amount);
 	ROUGHNESS = 1.0;
 }
