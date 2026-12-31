@@ -98,6 +98,14 @@ void light() {
 }
 """
 
+# Subsurface scattering, the cheap way: a warm glow when she looks toward the sun through a
+# canopy, strongest at its thin edges. Not cut by ATTENUATION, because the side facing her is in
+# the canopy's own shadow exactly when the light should be coming through.
+const _THROUGH_LEAVES := """DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;
+	float toward_sun = pow(clamp(dot(VIEW, -LIGHT), 0.0, 1.0), 3.0);
+	float thin_edge = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	DIFFUSE_LIGHT += toward_sun * (0.35 + thin_edge) * 4.0 * vec3(1.0, 0.9, 0.45) * LIGHT_COLOR / PI;"""
+
 const _TEXTURED := """
 shader_type spatial;
 // cull_disabled matters: the imported Rukia outfits are made of thin, single-sided planes
@@ -236,6 +244,8 @@ static var _solid_cache: Dictionary = {}
 static var _textured_cache: Dictionary = {}
 static var _char_cache: Dictionary = {}
 static var _glow_cache: Dictionary = {}
+static var _leaf_shader: Shader = null
+static var _leaf_cache: Dictionary = {}
 
 static func _shader(glow: bool) -> Shader:
 	if glow:
@@ -247,6 +257,19 @@ static func _shader(glow: bool) -> Shader:
 		_solid_shader = Shader.new()
 		_solid_shader.code = _SOLID
 	return _solid_shader
+
+# Leaves: the island material plus sunlight coming through from behind.
+static func leaf(c: Color) -> ShaderMaterial:
+	var key := c.to_html()
+	if _leaf_cache.has(key):
+		return _leaf_cache[key] as ShaderMaterial
+	if _leaf_shader == null:
+		_leaf_shader = Shader.new()
+		_leaf_shader.code = _SOLID.replace("DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;", _THROUGH_LEAVES)
+	var m := mat(c).duplicate() as ShaderMaterial
+	m.shader = _leaf_shader
+	_leaf_cache[key] = m
+	return m
 
 static func _grain() -> ImageTexture:
 	if _grain_tex != null:

@@ -360,7 +360,7 @@ func _pond_and_forest() -> void:
 		sm.radial_segments = 10
 		sm.rings = 5
 		b.mesh = sm
-		b.material_override = _toon(BUSH.darkened(randf() * 0.15))
+		b.material_override = PS1.leaf(BUSH.darkened(randf() * 0.15))
 		b.position = p + Vector3(0, r * 0.3, 0)
 		add_child(b)
 
@@ -518,7 +518,7 @@ func _add_tree(pos: Vector3) -> void:
 		sm.radial_segments = 10
 		sm.rings = 5
 		leaf.mesh = sm
-		leaf.material_override = _toon(LEAF.lightened(randf() * 0.2))
+		leaf.material_override = PS1.leaf(LEAF.lightened(randf() * 0.2))
 		leaf.position = Vector3(0, (1.8 + j * 1.2) * s, 0)
 		trunk.add_child(leaf)
 
