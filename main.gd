@@ -399,9 +399,11 @@ func _add_grass_and_flowers() -> void:
 	var shader := Shader.new()
 	shader.code = """
 shader_type spatial;
-render_mode cull_disabled, unshaded;
-// Unshaded, so these values are what reaches the screen. Keep them in step with
-// the GRASS slab above, or the blades glow brighter than the ground they grow from.
+render_mode cull_disabled, ambient_light_disabled, specular_disabled;
+// Sun colour and ambient are ignored, so these values are what reaches the screen; only shadows
+// darken them, by the same amount as the floor (shadow_level in floor.gdshader). Keep them in step
+// with the GRASS slab above, or the blades glow brighter than the ground they grow from.
+const float SHADOW_LEVEL = 0.55;
 uniform vec3 base_color : source_color = vec3(0.16, 0.21, 0.10);
 uniform vec3 tip_color : source_color = vec3(0.33, 0.39, 0.20);
 void vertex() {
@@ -412,6 +414,14 @@ void fragment() {
 	// Ambient occlusion: little light gets down between the blades, so the roots are darker.
 	float ao = mix(0.45, 1.0, smoothstep(0.0, 0.65, UV.y));
 	ALBEDO = mix(base_color, tip_color, UV.y) * ao;
+	// Shade both sides of a blade as if it faced up, like the ground under it.
+	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	EMISSION = ALBEDO * SHADOW_LEVEL;
+}
+void light() {
+	if (LIGHT_IS_DIRECTIONAL) {
+		DIFFUSE_LIGHT += vec3((1.0 - SHADOW_LEVEL) * ATTENUATION);
+	}
 }
 """
 	var gmat := ShaderMaterial.new()
