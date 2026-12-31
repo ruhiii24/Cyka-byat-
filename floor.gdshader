@@ -1,10 +1,10 @@
 // Copyright © 2023-2026 Cory Petkovsek, Roope Palmroos, and Contributors.
 // Flat-colour terrain floor: same clipmap/LOD logic as Terrain3D's minimum
-// shader, but unshaded and painted in one colour so the whole ground reads the
-// same on screen, whatever the sun and ambient do.
+// shader, painted in one colour that ignores the sun's colour and the ambient light,
+// so sunlit ground reads the same on screen everywhere. Only shadows darken it.
 
 shader_type spatial;
-render_mode blend_mix,depth_draw_opaque,cull_back,unshaded,skip_vertex_transform;
+render_mode blend_mix,depth_draw_opaque,cull_back,skip_vertex_transform,ambient_light_disabled,specular_disabled;
 
 // Defined Constants
 #define MAX_REGIONS 1024 // Match Terrain3DMaterial.max_regions. Set to 64-256 for mobile
@@ -51,6 +51,8 @@ uniform bool flat_terrain_normals = false;
 uniform vec4 floor_color : source_color = vec4(0.1725, 0.2039, 0.1412, 1.0);  // #2C3424
 // Soft light and dark patches around that colour. 0 gives the old flat floor.
 uniform float noise_amount : hint_range(0.0, 1.0) = 0.75;
+// How much of the colour is left in shadow.
+uniform float shadow_level : hint_range(0.0, 1.0) = 0.55;
 group_uniforms;
 
 // Varyings & Types
@@ -280,11 +282,20 @@ void fragment() {
 		BINORMAL = normalize(cross(NORMAL, TANGENT));
 	}
 
-	// Floor colour, unshaded so no light changes it: broad patches plus a finer grain that fades
+	// Floor colour, the same under any light: broad patches plus a finer grain that fades
 	// out with distance so it does not shimmer.
 	float near = 1.0 - smoothstep(14.0, 36.0, distance(v_vertex, v_camera_pos));
 	float patches = ground_noise(v_vertex.xz * 0.22) - 0.5;
 	float grain = (ground_noise(v_vertex.xz * 1.7 + 31.0) - 0.5) * near;
 	ALBEDO = floor_color.rgb * (1.0 + (patches * 0.7 + grain * 0.5) * noise_amount);
 	ROUGHNESS = 1.0;
+	// The shadowed share is always shown; light() adds the rest where the sun reaches.
+	EMISSION = ALBEDO * shadow_level;
+}
+
+void light() {
+	// No angle or light colour on purpose, so sunlit ground is exactly the floor colour.
+	if (LIGHT_IS_DIRECTIONAL) {
+		DIFFUSE_LIGHT += vec3((1.0 - shadow_level) * ATTENUATION);
+	}
 }
