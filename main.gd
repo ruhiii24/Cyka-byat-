@@ -537,6 +537,9 @@ func _add_environment() -> void:
 	env.fog_enabled = true
 	env.fog_light_color = HORIZON
 	env.fog_density = 0.007
+	# Filmic rolls bright light off gently. Not ACES: it crushes the darks, and her kimono is near black.
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 6.0
 	env.glow_enabled = false   # no bloom in 1998: the palette stays flat and readable
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 0.82
