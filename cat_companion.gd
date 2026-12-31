@@ -121,6 +121,9 @@ func _build_model() -> void:
 	skel = _first_skeleton(cat)
 	if skel != null:
 		anim = _setup_anim(cat)
+		var look: SkeletonModifier3D = preload("res://cat_look.gd").new()
+		look.set("cat", self)
+		skel.add_child(look)   # he looks up at her
 		var holder := BoneAttachment3D.new()
 		holder.bone_name = "head"
 		skel.add_child(holder)
