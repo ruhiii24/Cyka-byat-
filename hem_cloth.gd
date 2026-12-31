@@ -1,5 +1,5 @@
 extends Node3D
-# --- Cloth motion for Rukia's outfits -------------------------------------------------------
+# --- Spring bones for Rukia's outfits -------------------------------------------------------
 # The reaper model (rukia_reaper_v7_rigged.glb) has cloth bones:
 #   skirt.L / skirt.R / skirt.F / skirt.B      one root bone per skirt panel
 #   skirt.*.tip                                one bend bone down each panel
@@ -8,11 +8,10 @@ extends Node3D
 # The school model only has the four skirt roots, so the same code drives it and quietly
 # skips whatever bone that rig does not have.
 #
-# Every bone is moved by a small spring: the skirt panels lag behind her when she runs, throw
-# out on a turn, flare on a jump or fall, and drift a little at idle; the sleeve cloth drags
-# behind the arms and settles by itself. The springs are simple vectors (cheap on a phone),
-# and each pose keeps the bone's own rest rotation by putting the turn above the parent's
-# current pose, so the panel hangs the right way round (see the old hem notes).
+# Each bone carries a weight at its far end that lives in world space. The weight keeps its own
+# momentum (so cloth overshoots, settles, swings on a turn and lags on a start), is pulled back
+# toward where the animation would hold it, and is then kept outside the legs and body.
+# The school model has no tip bones, so whatever a rig does not have is quietly skipped.
 
 const SKIRT_ROOTS := ["skirt.L", "skirt.R", "skirt.F", "skirt.B"]
 const SKIRT_TIPS := ["skirt.L.tip", "skirt.R.tip", "skirt.F.tip", "skirt.B.tip"]
@@ -20,47 +19,22 @@ const SKIRT_FALLBACK := [19, 23, 24, 25]
 const SLEEVE_ROOTS := ["sleeve.L", "sleeve.R"]
 const SLEEVE_TIPS := ["sleeve.L.tip", "sleeve.R.tip"]
 # Outward direction of each panel in the skeleton's own space (it faces +Z).
+# Outward direction of each panel in the skeleton's own space (it faces +Z).
 const PANEL_OUT := [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]
 
-const REF_SPEED := 4.5       # her run speed: the bends are scaled against this
+const REF_SPEED := 4.5       # her run speed
+const STEP := 1.0 / 60.0     # the springs always run in steps this small, so slow phones match fast ones
+const CARRY := 0.88          # how much of her movement the cloth simply rides along with
+const JUMP_GAP := 1.0        # metres in one frame: that is a teleport, so start the springs again
 
-# Skirt root (the whole panel turns at the hip).
-const STIFFNESS := 24.0
-const DAMPING := 5.0
-const TILT_TRAIL := 0.11     # radians of lag at full run, for the hem as a whole
-const TILT_TURN := 0.05      # radians the hem is thrown by a hard turn
-const TILT_GRAVITY := 0.10   # how far the hem hangs off a tilted body
-const IDLE_SWAY := 0.02      # a slow drift so the hem is never dead still
-const MAX_BEND := 0.17       # radians at the hip: past this the hem rises over her shins
-# Skirt tip (the lower cloth bends relative to the panel root).
-const TIP_STIFFNESS := 18.0
-const TIP_DAMPING := 4.2
-const TIP_TRAIL := 0.20
-const TIP_TURN := 0.09
-const TIP_GRAVITY := 0.13
-const TIP_SWAY := 0.03
-const MAX_TIP := 0.30
-# Outward flare while running / in the air.
-const RUN_FLARE := 0.035
-const AIR_FLARE := 0.16
-const TIP_AIR_FLARE := 0.12
-const FLARE_STIFFNESS := 14.0
-const FLARE_DAMPING := 5.0
-
-# Sleeves.
-const SLEEVE_STIFFNESS := 16.0
-const SLEEVE_DAMPING := 3.5
-const SLEEVE_DRAG := 0.85     # lag per metre/second of arm swing
-const SLEEVE_TRAIL := 0.07    # lag from her own running speed
-const SLEEVE_GRAVITY := 0.09
-const SLEEVE_SWAY := 0.025
-const MAX_SLEEVE := 0.24
-const SLEEVE_TIP_STIFFNESS := 12.0
-const SLEEVE_TIP_DAMPING := 3.0
-const SLEEVE_TIP_DRAG := 0.65
-const SLEEVE_TIP_GRAVITY := 0.12
-const SLEEVE_TIP_SWAY := 0.035
-const MAX_SLEEVE_TIP := 0.32
+# stiffness pulls toward the animated shape, drag calms the swing, gravity and wind are pushes,
+# limit is the most the bone may bend (radians), flap is the small ripple of each running stride.
+const SKIRT := {"stiff": 90.0, "drag": 8.0, "gravity": 4.0, "wind": 1.2, "limit": 0.17, "flap": 0.05}
+const SKIRT_TIP := {"stiff": 70.0, "drag": 6.5, "gravity": 5.0, "wind": 1.0, "limit": 0.30, "flap": 0.08}
+const SLEEVE := {"stiff": 70.0, "drag": 6.5, "gravity": 5.0, "wind": 0.9, "limit": 0.24, "flap": 0.06}
+const SLEEVE_TIP := {"stiff": 55.0, "drag": 5.5, "gravity": 6.0, "wind": 0.8, "limit": 0.32, "flap": 0.10}
+const FLAP_RATE := 11.6      # radians per second, one cycle per run stride
+const AIR_FLARE := 0.10      # the hem opens this much in a jump or fall
 
 # Collision. The skirt is treated as a cone round the hips and each leg as a thick line from hip
 # to knee to foot; a panel is never allowed to hang further in than the leg reaches. Numbers are in
@@ -75,37 +49,12 @@ const MAX_PUSH := 0.5        # radians
 const SLEEVE_INWARD := 0.04  # how far a sleeve may swing in toward her body, radians
 
 var _skel: Skeleton3D = null
-var _roots: Array[Dictionary] = []      # 4 skirt root entries (one per panel)
-var _tips: Array[Dictionary] = []       # 4 skirt tip entries, may be empty dictionaries
-var _sleeves: Array[Dictionary] = []    # 2 sleeve root entries
-var _sleeve_tips: Array[Dictionary] = []  # 2 sleeve tip entries
-
-# Skirt physics state.
-var _spring := Vector2.ZERO
-var _speed := Vector2.ZERO
-var _tip_spring: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
-var _tip_speed: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
-var _flare: Array[float] = [0.0, 0.0, 0.0, 0.0]
-var _flare_v: Array[float] = [0.0, 0.0, 0.0, 0.0]
-# Sleeve physics state.
-var _sleeve_spring: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
-var _sleeve_speed: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
-var _sleeve_tip_spring: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
-var _sleeve_tip_speed: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO]
-var _arm_prev: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
-var _arm_started := false
-# Stride flap: the springs settle into one fixed lean at a steady run, so without a repeating
-# motion on top the cloth looks frozen. Angles are radians at full run.
-const FLAP_RATE := 11.6        # radians per second, one cycle per run stride (0.54 s)
-const SKIRT_FLAP := 0.07
-const SKIRT_TIP_FLAP := 0.12
-const SLEEVE_FLAP := 0.09
-const SLEEVE_TIP_FLAP := 0.15
-var _run_phase := 0.0
-
-# Shared motion state.
+var _roots: Array[Dictionary] = []        # 4 skirt panels
+var _tips: Array[Dictionary] = []         # their lower halves, empty on the school rig
+var _sleeves: Array[Dictionary] = []      # 2 sleeves
+var _sleeve_tips: Array[Dictionary] = []
 var _last := Vector3.ZERO
-var _travel := Vector3.ZERO
+var _velocity := Vector3.ZERO
 var _phase := 0.0
 var _air := 0.0
 var _started := false
@@ -118,85 +67,60 @@ func build(skel: Skeleton3D) -> void:
 	_tips.clear()
 	_sleeves.clear()
 	_sleeve_tips.clear()
-	var used_names := false
 	for i in 4:
-		var r := _entry(SKIRT_ROOTS[i])
-		if r.is_empty():
-			var idx: int = SKIRT_FALLBACK[i]
-			if idx >= 0 and idx < skel.get_bone_count():
-				r = _make_entry(idx)
+		var r := _entry(SKIRT_ROOTS[i], SKIRT_TIPS[i])
+		if r.is_empty() and SKIRT_FALLBACK[i] < skel.get_bone_count():
+			r = _make_entry(SKIRT_FALLBACK[i], -1)
 		_roots.append(r)
-		if not r.is_empty():
-			used_names = true
-		var t := _entry(SKIRT_TIPS[i])
-		_tips.append(t)
+		_tips.append(_entry(SKIRT_TIPS[i], ""))
 	for i in 2:
-		var s := _entry(SLEEVE_ROOTS[i])
-		_sleeves.append(s)
-		var st: Dictionary = {}
-		if not s.is_empty():
-			st = _entry(SLEEVE_TIPS[i])
-		_sleeve_tips.append(st)
-	if not used_names:
-		return
-	# Keep only live entries for speed; the fixed-size state arrays stay indexed by panel.
-	for c in _arm_prev.size():
-		_arm_prev[c] = Vector3.ZERO
+		_sleeves.append(_entry(SLEEVE_ROOTS[i], SLEEVE_TIPS[i]))
+		_sleeve_tips.append(_entry(SLEEVE_TIPS[i], ""))
 
-func _entry(bone_name: String) -> Dictionary:
+func _entry(bone_name: String, child_name: String) -> Dictionary:
 	var idx := _skel.find_bone(bone_name)
 	if idx < 0:
 		return {}
-	return _make_entry(idx)
+	return _make_entry(idx, _skel.find_bone(child_name) if child_name != "" else -1)
 
-func _make_entry(idx: int) -> Dictionary:
-	var parent := _skel.get_bone_parent(idx)
+func _make_entry(idx: int, child: int) -> Dictionary:
+	# Where the far end of the bone is, in its own space. A tip has no child, so it takes the
+	# same length again along the bone.
+	var end := Vector3(0.0, 0.12, 0.0)
+	if child >= 0:
+		end = _skel.get_bone_rest(child).origin
 	return {
 		"idx": idx,
-		"parent": parent,
+		"parent": _skel.get_bone_parent(idx),
 		"rest": _skel.get_bone_rest(idx).basis.orthonormalized(),
-		"parent_rest": _skel.get_bone_global_rest(parent).basis.orthonormalized() if parent >= 0 else Basis.IDENTITY,
+		"end": end,
+		"pos": Vector3.ZERO,
+		"prev": Vector3.ZERO,
+		"live": false,
 	}
 
 func _process(delta: float) -> void:
-	if _skel == null or delta <= 0.0:
+	if _skel == null or delta <= 0.0 or _roots.is_empty():
 		return
-	if _roots.is_empty():
-		return
-	_swing(delta)
-
-func _swing(delta: float) -> void:
-	_phase += delta * 2.6
 	var origin := _skel.global_position
-	if not _started:
+	if not _started or origin.distance_to(_last) > JUMP_GAP or not _skel.is_visible_in_tree():
 		_started = true
 		_last = origin
-		_arm_prev[0] = _bone_world("upper_arm.L")
-		_arm_prev[1] = _bone_world("upper_arm.R")
-		_arm_started = true
+		_velocity = Vector3.ZERO
+		for e in _roots + _tips + _sleeves + _sleeve_tips:
+			if not e.is_empty():
+				e["live"] = false
 		return
-	var step := (origin - _last) / delta
+	var dt := minf(delta, STEP * 4.0)
+	var step := origin - _last
 	_last = origin
-	var inv := _skel.global_transform.basis.inverse()
-	var local := inv * step
-	var flat := Vector3(local.x, 0.0, local.z)
-	var speed := flat.length()
-	var travel := flat / speed if speed > 0.05 else Vector3.ZERO
-	var turn := (travel - _travel) / maxf(delta, 0.0001)
-	_travel = travel
-	var moving := clampf(speed / REF_SPEED, 0.0, 1.0)
-	_run_phase += delta * FLAP_RATE * moving
-	var gravity := (inv * Vector3.DOWN).normalized()
-	var g2 := Vector2(gravity.x, gravity.z)
-	# Vertical speed is smoothed so a jump flares the hem and it settles after landing.
-	_air = lerpf(_air, clampf(absf(step.y) / 4.5, 0.0, 1.0), clampf(8.0 * delta, 0.0, 1.0))
-
-	# --- Skirt root: one spring for the shared lag, plus a per-panel outward flare. ---
-	var want3 := Vector3(-travel.x, 0.0, -travel.z) * TILT_TRAIL * moving
-	want3 += Vector3(-turn.x, 0.0, -turn.z).limit_length(1.0) * TILT_TURN
-	want3 += Vector3(gravity.x, 0.0, gravity.z) * TILT_GRAVITY
-	want3 += Vector3(sin(_phase), 0.0, cos(_phase * 0.83)) * IDLE_SWAY
-	_spring = _step_spring(_spring, _speed, Vector2(want3.x, want3.z), STIFFNESS, DAMPING, MAX_BEND, delta)
+	_velocity = _velocity.lerp(step / delta, clampf(10.0 * delta, 0.0, 1.0))
+	var moving := clampf(Vector2(_velocity.x, _velocity.z).length() / REF_SPEED, 0.0, 1.0)
+	_air = lerpf(_air, clampf(absf(_velocity.y) / 4.5, 0.0, 1.0), clampf(8.0 * delta, 0.0, 1.0))
+	_phase += dt * FLAP_RATE * moving
+	var count := maxi(int(ceil(dt / STEP - 0.001)), 1)
+	var h := dt / count
+	var carried := step * CARRY / count
 
 	for p in 4:
 		var root := _roots[p]
@@ -204,72 +128,110 @@ func _swing(delta: float) -> void:
 			continue
 		var out: Vector3 = PANEL_OUT[p]
 		var out2 := Vector2(out.x, out.z)
-		# Flare out when running or airborne.
-		var flare_want := moving * RUN_FLARE + _air * AIR_FLARE
-		_flare_v[p] += (flare_want - _flare[p]) * FLARE_STIFFNESS * delta
-		_flare_v[p] *= exp(-FLARE_DAMPING * delta)
-		_flare[p] = clampf(_flare[p] + _flare_v[p] * delta, 0.0, 0.30)
-		var root_bend := _spring + out2 * (_flare[p] * 0.5)
-		# 0..1, so a panel only ever swings outward and never into the legs.
-		var flap := 0.5 + 0.5 * sin(_run_phase + p * PI * 0.5)
-		root_bend += out2 * (flap * SKIRT_FLAP * moving)
 		var floor_bend := _leg_floor(p, root)
-		root_bend += out2 * maxf(floor_bend - root_bend.dot(out2), 0.0)
-		var root_basis := _set_bend(root, root_bend)
+		var flap := (0.5 + 0.5 * sin(_phase + p * PI * 0.5)) * moving
+		var bend := _simulate(root, SKIRT, h, count, carried)
+		bend = _keep_out(bend, out2, floor_bend)
+		_remember(root, bend)
+		var drawn := bend + out2 * (flap * float(SKIRT["flap"]) + _air * AIR_FLARE)
+		drawn = _keep_out(drawn, out2, floor_bend)
+		_set_bend(root, drawn)
 
-		# Tip: lags more than the root and bends the lower hem.
 		var tip := _tips[p]
 		if tip.is_empty():
 			continue
-		var tip_want3 := Vector3(-travel.x, 0.0, -travel.z) * TIP_TRAIL * moving
-		tip_want3 += Vector3(-turn.x, 0.0, -turn.z).limit_length(1.0) * TIP_TURN
-		tip_want3 += Vector3(gravity.x, 0.0, gravity.z) * TIP_GRAVITY
-		tip_want3 += out * (_air * TIP_AIR_FLARE + moving * RUN_FLARE)
-		tip_want3 += Vector3(sin(_phase * 0.9 + p * 1.7), 0.0, cos(_phase * 0.7 + p * 2.1)) * TIP_SWAY
-		_tip_spring[p] = _step_spring(_tip_spring[p], _tip_speed[p], Vector2(tip_want3.x, tip_want3.z), TIP_STIFFNESS, TIP_DAMPING, MAX_TIP, delta)
-		var tip_flap := 0.5 + 0.5 * sin(_run_phase + p * PI * 0.5 - 0.9)
-		var tip_bend := _tip_spring[p] + out2 * (tip_flap * SKIRT_TIP_FLAP * moving)
-		# The tip hangs on top of the root, so the two added together must clear the leg.
-		tip_bend += out2 * maxf(floor_bend - (root_bend + tip_bend).dot(out2), 0.0)
-		_set_bend(tip, tip_bend, root_basis)
+		var low := _simulate(tip, SKIRT_TIP, h, count, carried)
+		# the tip hangs on top of the root, so the two added together must clear the leg
+		low = _keep_out(low, out2, floor_bend - drawn.dot(out2))
+		_remember(tip, low)
+		var low_flap := (0.5 + 0.5 * sin(_phase + p * PI * 0.5 - 0.9)) * moving
+		var low_drawn := low + out2 * (low_flap * float(SKIRT_TIP["flap"]) + _air * AIR_FLARE)
+		_set_bend(tip, _keep_out(low_drawn, out2, floor_bend - drawn.dot(out2)))
 
-	# --- Sleeves: drag behind the arm swing and her own movement. ---
-	_swing_sleeves(delta, inv, local, gravity, g2, travel, moving)
-
-func _swing_sleeves(delta: float, inv: Basis, _local: Vector3, _gravity: Vector3, g2: Vector2, travel: Vector3, moving: float) -> void:
 	for s in 2:
 		var root := _sleeves[s]
 		if root.is_empty():
 			continue
-		var side := "L" if s == 0 else "R"
-		var arm_pos := _bone_world("upper_arm." + side)
-		var arm_vel := Vector3.ZERO
-		if _arm_started:
-			arm_vel = (arm_pos - _arm_prev[s]) / delta
-			if arm_vel.length() > 3.0:
-				arm_vel = arm_vel.normalized() * 3.0
-		_arm_prev[s] = arm_pos
-		var arm_local := inv * arm_vel
-		var arm2 := Vector2(arm_local.x, arm_local.z)
-		var want := -arm2 * SLEEVE_DRAG + g2 * SLEEVE_GRAVITY
-		want += Vector2(-travel.x, -travel.z) * SLEEVE_TRAIL * moving
-		want += Vector2(sin(_phase * 0.8 + s * 1.9), cos(_phase * 0.65 + s * 2.3)) * SLEEVE_SWAY
-		_sleeve_spring[s] = _step_spring(_sleeve_spring[s], _sleeve_speed[s], want, SLEEVE_STIFFNESS, SLEEVE_DAMPING, MAX_SLEEVE, delta)
-		var swing := sin(_run_phase + s * PI) * moving
 		var side_out := 1.0 if s == 0 else -1.0   # which way is away from her body
-		var root_bend := _outside_body(_sleeve_spring[s] + Vector2(0.0, swing * SLEEVE_FLAP), side_out)
-		var root_basis := _set_bend(root, root_bend)
+		var swing := sin(_phase + s * PI) * moving
+		var bend := _outside_body(_simulate(root, SLEEVE, h, count, carried), side_out)
+		_remember(root, bend)
+		var drawn := _outside_body(bend + Vector2(0.0, swing * float(SLEEVE["flap"])), side_out)
+		_set_bend(root, drawn)
 
 		var tip := _sleeve_tips[s]
 		if tip.is_empty():
 			continue
-		var tip_want := -arm2 * SLEEVE_TIP_DRAG + g2 * SLEEVE_TIP_GRAVITY
-		tip_want += Vector2(-travel.x, -travel.z) * SLEEVE_TRAIL * 0.7 * moving
-		tip_want += Vector2(sin(_phase * 0.75 + 1.3 + s * 1.7), cos(_phase * 0.6 + s * 2.6)) * SLEEVE_TIP_SWAY
-		_sleeve_tip_spring[s] = _step_spring(_sleeve_tip_spring[s], _sleeve_tip_speed[s], tip_want, SLEEVE_TIP_STIFFNESS, SLEEVE_TIP_DAMPING, MAX_SLEEVE_TIP, delta)
-		var tip_swing := sin(_run_phase + s * PI - 0.9) * moving
-		var tip_bend := _sleeve_tip_spring[s] + Vector2(0.0, tip_swing * SLEEVE_TIP_FLAP)
-		_set_bend(tip, _outside_body(root_bend + tip_bend, side_out) - root_bend, root_basis)
+		var low := _simulate(tip, SLEEVE_TIP, h, count, carried)
+		low = _outside_body(drawn + low, side_out) - drawn
+		_remember(tip, low)
+		var low_drawn := low + Vector2(0.0, sin(_phase + s * PI - 0.9) * moving * float(SLEEVE_TIP["flap"]))
+		_set_bend(tip, _outside_body(drawn + low_drawn, side_out) - drawn)
+
+# Where the bone starts and which way the animation would point it, both in skeleton space.
+func _held(e: Dictionary) -> Array:
+	var parent: int = e["parent"]
+	var above := _skel.get_bone_global_pose(parent) if parent >= 0 else Transform3D.IDENTITY
+	var frame := above * _skel.get_bone_rest(int(e["idx"]))
+	var reach: Vector3 = frame.basis * (e["end"] as Vector3)
+	return [frame.origin, reach]
+
+# Moves the weight on the end of the bone and returns how far the bone has bent, as a skeleton
+# space X/Z vector in radians.
+func _simulate(e: Dictionary, k: Dictionary, h: float, count: int, carried: Vector3) -> Vector2:
+	var held := _held(e)
+	var xf := _skel.global_transform
+	var start: Vector3 = xf * (held[0] as Vector3)
+	var rest_end: Vector3 = xf * ((held[0] as Vector3) + (held[1] as Vector3))
+	var length := start.distance_to(rest_end)
+	if not e["live"]:
+		e["live"] = true
+		e["pos"] = rest_end
+		e["prev"] = rest_end
+		return Vector2.ZERO
+	var pos: Vector3 = e["pos"]
+	var prev: Vector3 = e["prev"]
+	var keep := exp(-float(k["drag"]) * h)
+	# gravity is already part of the sculpted shape, so only the change when she tilts counts
+	var tilted := Vector3.DOWN - xf.basis.orthonormalized() * Vector3.DOWN
+	for i in count:
+		var vel := (pos - prev) * keep
+		prev = pos + carried
+		var push := (rest_end - pos) * float(k["stiff"])
+		push += tilted * float(k["gravity"])
+		push -= Vector3(_velocity.x, 0.0, _velocity.z) * float(k["wind"])
+		pos += carried + vel + push * h * h
+		pos = start + (pos - start).normalized() * length
+	e["pos"] = pos
+	e["prev"] = prev
+	var to_skel := xf.basis.inverse()
+	var from := (held[1] as Vector3).normalized()
+	var to := (to_skel * (pos - start)).normalized()
+	var axis := from.cross(to)
+	if axis.length_squared() < 0.000001:
+		return Vector2.ZERO
+	var turn := axis.normalized().cross(Vector3.DOWN) * from.angle_to(to)
+	return Vector2(turn.x, turn.z).limit_length(float(k["limit"]))
+
+# Stops the weight where the bend was cut short, so cloth that hit a leg or its limit does not
+# keep winding up behind it.
+func _remember(e: Dictionary, bend: Vector2) -> void:
+	var held := _held(e)
+	var xf := _skel.global_transform
+	var start: Vector3 = xf * (held[0] as Vector3)
+	var reach: Vector3 = held[1]
+	var length := (xf.basis * reach).length()
+	var dir := reach.normalized()
+	if bend.length() > 0.0005:
+		dir = Basis(Vector3.DOWN.cross(Vector3(bend.x, 0.0, bend.y)).normalized(), bend.length()) * dir
+	var want := start + (xf.basis * dir).normalized() * length
+	var pos: Vector3 = e["pos"]
+	if pos.distance_to(want) > length * 0.12:
+		e["prev"] = (e["prev"] as Vector3) + (want - pos)
+		e["pos"] = want
+
+func _keep_out(bend: Vector2, out2: Vector2, floor_bend: float) -> Vector2:
+	return bend + out2 * maxf(floor_bend - bend.dot(out2), 0.0)
 
 func _outside_body(bend: Vector2, side_out: float) -> Vector2:
 	bend.x = side_out * maxf(bend.x * side_out, -SLEEVE_INWARD)
@@ -309,38 +271,16 @@ func _leg_floor(p: int, root: Dictionary) -> float:
 			need = maxf(need, asin(clampf((at.dot(out) + LEG_RADIUS - cloth) / drop, -0.95, 0.95)))
 	return minf(need, MAX_PUSH)
 
-func _step_spring(cur: Vector2, vel: Vector2, want: Vector2, stiff: float, damp: float, limit: float, delta: float) -> Vector2:
-	vel += (want - cur) * stiff * delta
-	vel *= exp(-damp * delta)
-	return (cur + vel * delta).limit_length(limit)
-
-func _bone_world(bone_name: String) -> Vector3:
-	var idx := _skel.find_bone(bone_name)
-	if idx < 0:
-		return _skel.global_position
-	return _skel.global_transform * _skel.get_bone_global_pose(idx).origin
-
-func _set_bend(entry: Dictionary, s: Vector2, parent_basis: Basis = Basis()) -> Basis:
+func _set_bend(e: Dictionary, s: Vector2) -> void:
 	# Turn the bone toward s (skeleton space X/Z) around its own pivot, on top of the parent's
-	# current pose, so an animated arm or hip carries the cloth turn with it. Returns the bone's
-	# new skeleton-space basis so a tip bone can stack on its root.
-	var idx: int = entry["idx"]
-	var rest: Basis = entry["rest"]
-	var above: Basis
-	if parent_basis == Basis():
-		var parent: int = entry["parent"]
-		above = _skel.get_bone_global_pose(parent).basis.orthonormalized() if parent >= 0 else Basis.IDENTITY
-	else:
-		above = parent_basis
+	# current pose, so an animated arm or hip carries the cloth turn with it.
+	var idx: int = e["idx"]
+	var rest: Basis = e["rest"]
+	var parent: int = e["parent"]
+	var above := _skel.get_bone_global_pose(parent).basis.orthonormalized() if parent >= 0 else Basis.IDENTITY
 	if s.length() < 0.0005:
 		_skel.set_bone_pose_rotation(idx, rest.get_rotation_quaternion())
-		return above * rest
-	var dir := Vector3(s.x, 0.0, s.y).normalized()
-	var axis := Vector3.DOWN.cross(dir).normalized()
-	if axis.length_squared() < 0.0001:
-		_skel.set_bone_pose_rotation(idx, rest.get_rotation_quaternion())
-		return above * rest
+		return
+	var axis := Vector3.DOWN.cross(Vector3(s.x, 0.0, s.y)).normalized()
 	var bend := Basis(axis, minf(s.length(), 0.5))
-	var pose := above.inverse() * bend * above * rest
-	_skel.set_bone_pose_rotation(idx, pose.get_rotation_quaternion())
-	return bend * above * rest
+	_skel.set_bone_pose_rotation(idx, (above.inverse() * bend * above * rest).get_rotation_quaternion())
