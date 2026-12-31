@@ -215,6 +215,9 @@ func _rig_body(id: String, body: Node3D) -> Dictionary:
 	_clean_hem_weights(body, skel)
 	_paint(body)
 	record["skel"] = skel
+	var feet_ik: SkeletonModifier3D = preload("res://foot_ik.gd").new()
+	feet_ik.set("player", self)
+	skel.add_child(feet_ik)   # feet rest on steps and slopes
 	var clips := _biped_clips()
 	if id == "reaper":
 		clips.merge(_reaper_idles(), true)   # posed for her arms; the school outfit keeps its own
