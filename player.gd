@@ -126,7 +126,7 @@ func _ready() -> void:
 	pivot.position.y = 1.4
 	add_child(pivot)
 	var cam := Camera3D.new()
-	cam.position.z = 3.7
+	cam.position.z = 2.8
 	cam.fov = 60.0
 	cam.far = 320.0   # fog hides the far edge; nothing past 320 m needs to be drawn
 	pivot.add_child(cam)
