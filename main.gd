@@ -511,18 +511,7 @@ func _add_tree(pos: Vector3) -> void:
 	var s := randf_range(0.8, 1.5)
 	pos.y = _ground(pos.x, pos.z)
 	var trunk := _add_cyl(pos + Vector3(0, 1.2 * s, 0), 0.35 * s, 2.4 * s, WOOD)
-	for j in 2:
-		var leaf := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		var r := (1.7 - j * 0.5) * s
-		sm.radius = r
-		sm.height = r * 1.8
-		sm.radial_segments = 10
-		sm.rings = 5
-		leaf.mesh = sm
-		leaf.material_override = PS1.leaf(LEAF.lightened(randf() * 0.2), true)
-		leaf.position = Vector3(0, (1.8 + j * 1.2) * s, 0)
-		trunk.add_child(leaf)
+	preload("res://leaf_tree.gd").add(trunk, s, LEAF, _toon(WOOD))
 	_add_light_shafts(pos, s)
 
 # Light rays: a few see-through strips falling from each canopy along the sun's direction. Real

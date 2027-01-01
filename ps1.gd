@@ -106,25 +106,6 @@ const _THROUGH_LEAVES := """DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / P
 	float thin_edge = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	DIFFUSE_LIGHT += toward_sun * (0.35 + thin_edge) * 4.0 * vec3(1.0, 0.9, 0.45) * LIGHT_COLOR / PI;"""
 
-const _LEAF_NOISE := """varying vec3 leaf_pos;
-
-float leaf_hash(vec3 p) {
-	p = fract(p * 0.1031);
-	p += dot(p, p.zyx + 31.32);
-	return fract((p.x + p.y) * p.z);
-}
-
-float leaf_noise(vec3 p) {
-	vec3 i = floor(p);
-	vec3 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(mix(leaf_hash(i), leaf_hash(i + vec3(1.0, 0.0, 0.0)), f.x),
-			mix(leaf_hash(i + vec3(0.0, 1.0, 0.0)), leaf_hash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-			mix(mix(leaf_hash(i + vec3(0.0, 0.0, 1.0)), leaf_hash(i + vec3(1.0, 0.0, 1.0)), f.x),
-			mix(leaf_hash(i + vec3(0.0, 1.0, 1.0)), leaf_hash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
-}
-"""
-
 const _CAUSTICS := """ROUGHNESS = 1.0;
 	vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec2 p = world.xz * 2.2;
@@ -276,7 +257,6 @@ static var _char_cache: Dictionary = {}
 static var _glow_cache: Dictionary = {}
 static var _leaf_shader: Shader = null
 static var _leaf_cache: Dictionary = {}
-static var _gap_leaf_shader: Shader = null
 static var _water_shader: Shader = null
 
 static func _shader(glow: bool) -> Shader:
@@ -291,23 +271,15 @@ static func _shader(glow: bool) -> Shader:
 	return _solid_shader
 
 # Leaves: the island material plus sunlight coming through from behind.
-static func leaf(c: Color, gaps := false) -> ShaderMaterial:
-	var key := c.to_html() + ("+gaps" if gaps else "")
+static func leaf(c: Color) -> ShaderMaterial:
+	var key := c.to_html()
 	if _leaf_cache.has(key):
 		return _leaf_cache[key] as ShaderMaterial
 	if _leaf_shader == null:
 		_leaf_shader = Shader.new()
 		_leaf_shader.code = _SOLID.replace("DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;", _THROUGH_LEAVES)
-	if gaps and _gap_leaf_shader == null:
-		# Gaps between the leaf clumps: both sides are drawn so the far side shows through them,
-		# and the same holes cut the shadow, which dapples the ground.
-		var code := _leaf_shader.code.replace("cull_back", "cull_disabled")
-		code = code.replace("void vertex() {", _LEAF_NOISE + "\nvoid vertex() {\n\tleaf_pos = VERTEX + MODEL_MATRIX[3].xyz;")
-		code = code.replace("void fragment() {", "void fragment() {\n\tif (leaf_noise(leaf_pos * 2.6) * 0.7 + leaf_noise(leaf_pos * 5.9) * 0.3 < 0.42) {\n\t\tdiscard;\n\t}")
-		_gap_leaf_shader = Shader.new()
-		_gap_leaf_shader.code = code
 	var m := mat(c).duplicate() as ShaderMaterial
-	m.shader = _gap_leaf_shader if gaps else _leaf_shader
+	m.shader = _leaf_shader
 	_leaf_cache[key] = m
 	return m
 
