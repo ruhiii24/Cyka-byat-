@@ -333,7 +333,7 @@ func _pond_and_forest() -> void:
 	pm.radial_segments = 16
 	pm.rings = 1
 	pond.mesh = pm
-	pond.material_override = _toon(Color("436e8a"))
+	pond.material_override = PS1.water(Color("436e8a"))
 	pond.position = Vector3(-38, -0.55, 4)
 	add_child(pond)
 	for i in 70:
