@@ -182,6 +182,7 @@ uniform float bands = 3.0;      // soft toon steps; 0.0 = smooth
 uniform float band_mix = 0.50;  // how much of the step survives against the smooth gradient
 uniform float fill = 0.10;      // unlit share: her colours in the blue shade
 uniform float rim = 0.30;       // edge light, so a dark silhouette still separates from the grass
+uniform vec3 rim_color = vec3(0.30, 0.30, 0.30);
 uniform float wrap = 0.20;      // share of the sun that reaches a face turned away from it
 uniform float sun_gain = 1.8;   // her response to the sun, brighter than the terrain's
 uniform float brightness = 1.05;
@@ -196,7 +197,7 @@ void fragment() {
 	// skin and the sash readable when she stands with her back to the sun.
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float edge = pow(1.0 - ndv, 3.0);
-	EMISSION = c * fill + vec3(0.30, 0.30, 0.30) * edge * rim;
+	EMISSION = c * fill + rim_color * edge * rim;
 	ROUGHNESS = 1.0;
 }
 

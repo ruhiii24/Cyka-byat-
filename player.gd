@@ -428,7 +428,11 @@ func _paint_walk(n: Node) -> void:
 			for i in mi.mesh.get_surface_count():
 				var src := mi.mesh.surface_get_material(i) as BaseMaterial3D
 				if src != null and src.albedo_texture != null:
-					mi.set_surface_override_material(i, PS1.char_mat(src.albedo_texture))
+					var mat := PS1.char_mat(src.albedo_texture)
+					# Fresnel rim: a warm edge, like the low sun catching her outline. Only hers, not Coco's.
+					mat.set_shader_parameter("rim_color", Vector3(1.0, 0.72, 0.42))
+					mat.set_shader_parameter("rim", 0.16)
+					mi.set_surface_override_material(i, mat)
 	for c in n.get_children():
 		_paint_walk(c)
 
