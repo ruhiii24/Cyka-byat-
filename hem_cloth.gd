@@ -22,13 +22,13 @@ const PANEL_OUT := [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vecto
 
 const REF_SPEED := 4.5       # her run speed
 const STEP := 1.0 / 60.0     # the springs always run in steps this small, so slow phones match fast ones
-const CARRY := 0.88          # how much of her movement the cloth simply rides along with
+const CARRY := 0.95          # how much of her movement the cloth simply rides along with
 const JUMP_GAP := 1.0        # metres in one frame: that is a teleport, so start the springs again
 
 # stiffness pulls toward the animated shape, drag calms the swing, gravity and wind are pushes,
 # limit is the most the bone may bend (radians), flap is the small ripple of each running stride.
-const SKIRT := {"stiff": 90.0, "drag": 8.0, "gravity": 4.0, "wind": 1.2, "limit": 0.17, "flap": 0.05}
-const SKIRT_TIP := {"stiff": 70.0, "drag": 6.5, "gravity": 5.0, "wind": 1.0, "limit": 0.30, "flap": 0.08}
+const SKIRT := {"stiff": 90.0, "drag": 8.0, "gravity": 4.0, "wind": 0.35, "limit": 0.07, "flap": 0.02}
+const SKIRT_TIP := {"stiff": 70.0, "drag": 6.5, "gravity": 5.0, "wind": 0.2, "limit": 0.10, "flap": 0.03}
 const SLEEVE := {"stiff": 70.0, "drag": 6.5, "gravity": 5.0, "wind": 0.9, "limit": 0.24, "flap": 0.06}
 const SLEEVE_TIP := {"stiff": 55.0, "drag": 5.5, "gravity": 6.0, "wind": 0.8, "limit": 0.32, "flap": 0.10}
 const FLAP_RATE := 11.6      # radians per second, one cycle per run stride
