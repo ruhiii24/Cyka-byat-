@@ -109,7 +109,7 @@ const _THROUGH_LEAVES := """DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / P
 const _CAUSTICS := """ROUGHNESS = 1.0;
 	vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec2 p = world.xz * 2.2;
-	p += vec2(sin(p.y * 0.7 + TIME) * 1.2, cos((p.x + sin(p.y * 0.7 + TIME) * 1.2) * 0.6 - TIME * 0.8) * 1.2);
+	p += vec2(sin(p.y * 0.7 + TIME) * 1.2, cos(p.x * 0.6 - TIME * 0.8) * 1.2);
 	float net = clamp(1.0 - abs(sin(p.x) + sin(p.y)) * 1.6, 0.0, 1.0);
 	net *= net * (1.0 - smoothstep(20.0, 40.0, length(VERTEX)));  // fades out far away, no shimmer
 	vec3 shine = net * vec3(0.22, 0.32, 0.30);
