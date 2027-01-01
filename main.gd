@@ -549,6 +549,10 @@ func _add_environment() -> void:
 	env.fog_enabled = true
 	env.fog_light_color = HORIZON
 	env.fog_density = 0.007
+	# The cheap stand-in for volumetric fog: far things take on the sky's colour, and the haze
+	# glows when she looks toward the sun.
+	env.fog_aerial_perspective = 0.5
+	env.fog_sun_scatter = 0.25
 	# Filmic rolls bright light off gently. Not ACES: it crushes the darks, and her kimono is near black.
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_white = 6.0
