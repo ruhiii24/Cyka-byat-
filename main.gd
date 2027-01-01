@@ -183,8 +183,10 @@ func _start_floor(i: int) -> void:
 
 	# The sky is only lifted a little off the floor colour: hazy, dusty air, not
 	# the pastel wash the island used to sit in.
-	sky_mat.sky_top_color = (f["sky"] as Color).lightened(0.10)
-	sky_mat.sky_horizon_color = (f["sky"] as Color).lightened(0.32)
+	# The haze takes half its colour from the sun, so the air around the light rays matches them.
+	# Fog and the shade fill both come from the horizon, so they follow it on every floor.
+	sky_mat.sky_top_color = (f["sky"] as Color).lightened(0.10).lerp(f["sun"], 0.15)
+	sky_mat.sky_horizon_color = (f["sky"] as Color).lightened(0.32).lerp(f["sun"], 0.5)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
 	sky_mat.ground_bottom_color = (f["sky"] as Color).lightened(0.15)
 	env.fog_light_color = sky_mat.sky_horizon_color
@@ -540,7 +542,7 @@ void fragment() {
 	float soft = 1.0 - abs(at.x);
 	float ends = smoothstep(0.0, 0.25, at.y) * (1.0 - smoothstep(0.6, 1.0, at.y));
 	ALBEDO = color;
-	ALPHA = soft * soft * ends * 0.16 * smoothstep(1.5, 4.0, length(VERTEX));
+	ALPHA = soft * soft * ends * 0.12 * smoothstep(1.5, 4.0, length(VERTEX));
 }
 """
 		_shaft_mat = ShaderMaterial.new()
@@ -579,14 +581,14 @@ func _add_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("93a2b5")   # cool fill, replaced per floor from the sky
-	env.ambient_light_energy = 0.22   # low ambient: PS1 shading needs a dark side to band against
+	env.ambient_light_energy = 0.30   # low ambient: PS1 shading needs a dark side to band against
 	env.fog_enabled = true
 	env.fog_light_color = HORIZON
 	env.fog_density = 0.007
 	# The cheap stand-in for volumetric fog: far things take on the sky's colour, and the haze
 	# glows when she looks toward the sun.
 	env.fog_aerial_perspective = 0.5
-	env.fog_sun_scatter = 0.25
+	env.fog_sun_scatter = 0.45
 	# Filmic rolls bright light off gently. Not ACES: it crushes the darks, and her kimono is near black.
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_white = 6.0
@@ -603,7 +605,7 @@ func _add_environment() -> void:
 	# A low sun: long raking shadows are most of what made those old rooms moody.
 	sun.rotation_degrees = Vector3(-32, -35, 0)
 	sun.light_color = Color("e6d2ae")
-	sun.light_energy = 0.78   # under 1.0 keeps the lit side off the clipping point
+	sun.light_energy = 0.90   # under 1.0 keeps the lit side off the clipping point
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.5   # soft edges on the low sun's long shadows
 	# One shadow pass (not four cascades) out to 48 m. The old 120 m four-cascade
