@@ -338,7 +338,7 @@ func _pond_and_forest() -> void:
 	pond.material_override = PS1.water(Color("436e8a"))
 	pond.position = Vector3(-38, -0.55, 4)
 	add_child(pond)
-	for i in 70:
+	for i in 45:   # the ash crowns are wide, and each tree is heavier than the old ones
 		var p := Vector3(randf_range(-60, -14), 0, randf_range(-18, 32))
 		if Vector2(p.x + 38, p.z - 4).length() < 9.5:
 			continue
@@ -510,8 +510,7 @@ func _add_scatter_chunks(mesh: Mesh, mat: Material, xforms: Array[Transform3D], 
 func _add_tree(pos: Vector3) -> void:
 	var s := randf_range(0.8, 1.5)
 	pos.y = _ground(pos.x, pos.z)
-	var trunk := _add_cyl(pos + Vector3(0, 1.2 * s, 0), 0.35 * s, 2.4 * s, WOOD)
-	preload("res://leaf_tree.gd").add(trunk, s, LEAF, _toon(WOOD))
+	preload("res://cosmo_trees.gd").add(self, pos, s * 0.75)
 	_add_light_shafts(pos, s)
 
 # Light rays: a few see-through strips falling from each canopy along the sun's direction. Real
