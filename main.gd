@@ -194,6 +194,8 @@ func _start_floor(i: int) -> void:
 	env.fog_density = f["fog"]
 	env.adjustment_saturation = f["sat"]
 	sun.light_color = f["sun"]
+	if _shaft_mat != null:
+		_shaft_mat.set_shader_parameter("color", f["sun"])
 
 	player_node.global_position = Vector3(0, _ground(0.0, 4.0) + 1.2, 4)
 	player_node.velocity = Vector3.ZERO
@@ -518,9 +520,53 @@ func _add_tree(pos: Vector3) -> void:
 		sm.radial_segments = 10
 		sm.rings = 5
 		leaf.mesh = sm
-		leaf.material_override = PS1.leaf(LEAF.lightened(randf() * 0.2))
+		leaf.material_override = PS1.leaf(LEAF.lightened(randf() * 0.2), true)
 		leaf.position = Vector3(0, (1.8 + j * 1.2) * s, 0)
 		trunk.add_child(leaf)
+	_add_light_shafts(pos, s)
+
+# Light rays: a few see-through strips falling from each canopy along the sun's direction. Real
+# volumetric light is far too heavy for a phone.
+var _shaft_mat: ShaderMaterial = null
+
+func _add_light_shafts(pos: Vector3, s: float) -> void:
+	if _shaft_mat == null:
+		var shader := Shader.new()
+		shader.code = """
+shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded, fog_disabled, skip_vertex_transform;
+uniform vec3 color : source_color = vec3(0.90, 0.82, 0.68);
+uniform vec3 fall = vec3(0.486, -0.530, -0.695);   // the way the sunlight travels
+varying vec2 at;
+void vertex() {
+	at = vec2(VERTEX.x * 2.0, 0.5 - VERTEX.y);     // -1..1 across, 0 at the top to 1 at the foot
+	float size = length(MODEL_MATRIX[0].xyz);
+	vec3 top = MODEL_MATRIX[3].xyz;
+	vec3 middle = top + fall * 5.4 * size * at.y;
+	// turn the strip about its own length so it always faces the camera
+	vec3 side = normalize(cross(fall, CAMERA_POSITION_WORLD - middle));
+	vec3 world = middle + side * at.x * mix(0.18, 0.55, at.y) * size;
+	VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
+}
+void fragment() {
+	float soft = 1.0 - abs(at.x);
+	float ends = smoothstep(0.0, 0.25, at.y) * (1.0 - smoothstep(0.6, 1.0, at.y));
+	ALBEDO = color;
+	ALPHA = soft * soft * ends * 0.16 * smoothstep(1.5, 4.0, length(VERTEX));
+}
+"""
+		_shaft_mat = ShaderMaterial.new()
+		_shaft_mat.shader = shader
+	for i in 3:
+		var ray := MeshInstance3D.new()
+		ray.mesh = QuadMesh.new()
+		ray.material_override = _shaft_mat
+		ray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ray.position = pos + Vector3(randf_range(-1.1, 1.1), 2.9, randf_range(-1.1, 1.1)) * s
+		ray.scale = Vector3.ONE * s
+		ray.custom_aabb = AABB(Vector3(-1, -4, -5), Vector3(5, 5, 6))   # where the shader draws it
+		ray.visibility_range_end = 45.0
+		add_child(ray)
 
 func _add_rock(pos: Vector3) -> void:
 	pos.y = _ground(pos.x, pos.z)
