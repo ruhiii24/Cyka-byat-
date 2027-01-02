@@ -205,6 +205,10 @@ func _start_floor(i: int) -> void:
 	env.fog_density = f["fog"]
 	env.adjustment_saturation = f["sat"]
 	sun.light_color = f["sun"]
+	# the sea mirrors this floor's sky and sun
+	_sea_mat.set_shader_parameter("sky_top", sky_mat.sky_top_color)
+	_sea_mat.set_shader_parameter("sky_low", sky_mat.sky_horizon_color)
+	_sea_mat.set_shader_parameter("sun_color", f["sun"])
 	if _shaft_mat != null:
 		_shaft_mat.set_shader_parameter("color", f["sun"])
 
@@ -614,15 +618,71 @@ func _add_environment() -> void:
 	sun.directional_shadow_max_distance = 48.0
 	add_child(sun)
 
+var _sea_mat: ShaderMaterial = null
+
+# The sea is a flat sheet; all its life is in the shader: swell patches and foam flecks for
+# texture, small waves that tilt a pretend surface, and in that surface the sky and the sun.
+# Much cheaper than a second mirror camera, and out at sea there is only sky to reflect.
+const SEA_SHADER := """
+shader_type spatial;
+render_mode unshaded;
+uniform vec3 deep : source_color;
+uniform vec3 sky_top : source_color = vec3(0.26, 0.38, 0.50);
+uniform vec3 sky_low : source_color = vec3(0.60, 0.62, 0.62);
+uniform vec3 sun_color : source_color = vec3(0.90, 0.82, 0.68);
+uniform vec3 to_sun = vec3(-0.486, 0.530, 0.695);
+
+float hash(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+			mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+float waves(vec2 p, float t) {
+	return noise(p * 0.35 + vec2(t * 0.25, t * 0.18))
+			+ noise(p * 0.9 - vec2(t * 0.35, -t * 0.22)) * 0.5;
+}
+
+void fragment() {
+	vec3 at = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 eye = normalize(CAMERA_POSITION_WORLD - at);
+	float dist = length(VERTEX);
+	float fine = 1.0 - smoothstep(30.0, 140.0, dist);   // small detail fades out, no shimmer
+	float h = waves(at.xz, TIME);
+	vec2 tilt = vec2(waves(at.xz + vec2(0.4, 0.0), TIME) - h, waves(at.xz + vec2(0.0, 0.4), TIME) - h);
+	vec3 n = normalize(vec3(-tilt.x * 0.8 * fine, 1.0, -tilt.y * 0.8 * fine));
+	vec3 r = reflect(-eye, n);
+	vec3 sky = mix(sky_low, sky_top, clamp(r.y * 1.6, 0.0, 1.0));
+	float fresnel = mix(0.08, 0.85, pow(1.0 - clamp(dot(n, eye), 0.0, 1.0), 4.0));
+	vec3 water = deep * (0.75 + noise(at.xz * 0.06 + TIME * 0.05) * 0.5);   // broad swell
+	water *= 1.0 + (h - 0.75) * 0.5 * fine;
+	vec3 c = mix(water, sky, fresnel);
+	float fleck = smoothstep(1.17, 1.32, h) * fine;
+	c = mix(c, vec3(0.62, 0.68, 0.68), fleck * 0.7);
+	float glint = pow(clamp(dot(r, normalize(to_sun)), 0.0, 1.0), 90.0);
+	ALBEDO = c + sun_color * glint * 1.4;
+}
+"""
+
 func _add_sea() -> void:
 	var sea := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(4000, 4000)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = SEA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var shader := Shader.new()
+	shader.code = SEA_SHADER
+	_sea_mat = ShaderMaterial.new()
+	_sea_mat.shader = shader
+	_sea_mat.set_shader_parameter("deep", SEA)
 	sea.mesh = pm
-	sea.material_override = mat
+	sea.material_override = _sea_mat
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sea.position.y = -4.0
 	add_child(sea)
