@@ -6,7 +6,7 @@ extends Object
 const Gen := preload("res://addons/cosmo_tree_gen/core/cosmo_tree_gen.gd")
 const PRESET := "res://addons/cosmo_tree_gen/presets/ash.tres"
 const SEEDS := [42, 7, 1998]             # one tree shape per seed
-const RANGES := [0.0, 18.0, 40.0, 0.0]   # metres where each detail level starts and ends, 0 = no end
+const RANGES := [0.0, 18.0, 40.0, 85.0]  # metres where each detail level starts and ends
 
 static var _trees: Array = []
 

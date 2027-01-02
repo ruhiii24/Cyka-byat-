@@ -34,6 +34,7 @@ func _mesh(mesh: Mesh, color: Color, pos: Vector3, parent: Node3D = null) -> Mes
 	mi.mesh = mesh
 	mi.material_override = PS1.mat(color)
 	mi.position = pos
+	mi.visibility_range_end = 55.0   # small props are not drawn from far away
 	(parent if parent != null else self).add_child(mi)
 	return mi
 

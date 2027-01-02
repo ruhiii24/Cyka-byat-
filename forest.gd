@@ -81,6 +81,7 @@ func _log(at: Vector2, yaw: float) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = trunk
 	mi.material_override = PS1.mat(WOOD)
+	mi.visibility_range_end = 45.0
 	body.add_child(mi)
 	add_child(body)
 
@@ -98,21 +99,31 @@ func _ferns() -> void:
 		for v in [Vector3.ZERO, mid - side, mid + side, mid - side, tip, mid + side]:
 			st.add_vertex(v)
 	st.generate_normals()
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = st.commit()
-	mm.instance_count = 160
-	for i in mm.instance_count:
-		var p := _spot(2.6, 9.0)
-		var b := Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * _rng.randf_range(0.6, 1.2))
-		mm.set_instance_transform(i, Transform3D(b, p))
+	var frond := st.commit()
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = FERN
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	var mi := MultiMeshInstance3D.new()
-	mi.multimesh = mm
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.layers = 2   # not drawn in water reflections
-	add_child(mi)
+	# sorted into 12 m cells: one drawing for the whole forest could never be culled
+	var cells: Dictionary = {}
+	for i in 160:
+		var p := _spot(2.6, 9.0)
+		var b := Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * _rng.randf_range(0.6, 1.2))
+		var key := Vector2i(floori(p.x / 12.0), floori(p.z / 12.0))
+		var list: Array = cells.get(key, [])
+		list.append(Transform3D(b, p))
+		cells[key] = list
+	for list: Array in cells.values():
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = frond
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i] as Transform3D)
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.layers = 2   # not drawn in water reflections
+		mi.visibility_range_end = 40.0
+		add_child(mi)

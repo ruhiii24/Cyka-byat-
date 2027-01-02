@@ -115,6 +115,7 @@ func _ready() -> void:
 	land = LAND.new()
 	add_child(land)
 	await land.build()
+	_add_occluders()
 	_pond_and_forest()
 	_build_gate()
 	var beach: Node3D = preload("res://beach.gd").new()
@@ -342,6 +343,18 @@ func _process(delta: float) -> void:
 
 func _ground(x: float, z: float) -> float:
 	return land.height(x, z)
+
+# Occlusion culling: whatever is hidden behind the cliff is not drawn at all. The boxes sit
+# well inside solid rock, clear of the trail's cutting and under the arena floor.
+func _add_occluders() -> void:
+	get_viewport().use_occlusion_culling = true
+	for block in [[Vector3(0, 2.5, -61), Vector3(54, 9, 18)], [Vector3(-18, 2.5, -49), Vector3(18, 9, 6)]]:
+		var box := BoxOccluder3D.new()
+		box.size = block[1]
+		var occluder := OccluderInstance3D.new()
+		occluder.occluder = box
+		occluder.position = block[0]
+		add_child(occluder)
 
 # A plain red gate at the far end of the trail, tall enough to see from the beach.
 func _build_gate() -> void:
