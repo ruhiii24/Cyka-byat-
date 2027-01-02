@@ -1,11 +1,8 @@
 extends Node3D
-# Height ridge island built with the Terrain3D addon.
-# The land is one 256 m region made at runtime: a low open shore, a stream in a
-# gully crossed by a wooden bridge, a flat shelf, and a tall ridge along the back
-# with a cliff face on the south side and a carved path up to a lookout.
-# Flat clearings sit at the spawn, the shelf (chest and boss) and the lookout.
-# Colours are the game palette: mossy green tops, brown dirt slopes and beaches,
-# grey stone on the highest cliffs.
+# Island built with the Terrain3D addon, laid out as one trail from south to north:
+# a beach where she starts, a forest stretch, a pond crossed on stepping stones, a climb
+# and a flat arena on top of the cliff for the gate and the guardian.
+# The land is one 256 m region made at runtime.
 
 const REGION := 256
 const HALF := 128.0
@@ -17,43 +14,35 @@ const STONE := Color("6f7488")
 
 const SEA_FLOOR := -9.0
 
-# Flat clearings (centre x/z, flat radius, soft blend width, height).
-const SPAWN_C := Vector2(0.0, 4.0)
-const SPAWN_R := 24.0
-const SPAWN_SOFT := 9.0
-const SPAWN_H := 0.45
-const SHELF_C := Vector2(0.0, -42.0)
-const SHELF_R := 12.0
-const SHELF_SOFT := 8.0
-const SHELF_H := 2.2
-const LOOKOUT_C := Vector2(8.0, -63.0)
-const LOOKOUT_R := 4.0
-const LOOKOUT_SOFT := 2.0
-const LOOKOUT_H := 15.2
-
-# Trail from the shelf up the ridge. Points are (x, height, z).
-const PATH: Array[Vector3] = [
-	Vector3(10.0, 2.2, -44.0),
-	Vector3(22.0, 2.0, -48.0),
-	Vector3(29.0, 5.6, -53.0),
-	Vector3(36.0, 9.6, -56.0),
-	Vector3(32.0, 9.6, -58.0),
-	Vector3(22.0, 11.6, -59.0),
-	Vector3(16.0, 14.2, -60.7),
-	Vector3(10.0, 15.2, -62.5),
-	Vector3(8.0, 15.2, -63.0),
+# The trail, as (x, height, z). floor.gdshader paints the same points on the ground: keep them in step.
+const TRAIL: Array[Vector3] = [
+	Vector3(0.0, 0.5, 48.0),    # beach
+	Vector3(-6.0, 0.5, 36.0),
+	Vector3(8.0, 0.5, 24.0),    # forest
+	Vector3(-4.0, 0.5, 12.0),
+	Vector3(0.0, 0.5, 2.0),     # pond, south shore
+	Vector3(0.0, 0.5, -18.0),   # pond, north shore
+	Vector3(14.0, 2.5, -25.0),  # climb
+	Vector3(22.0, 4.5, -35.0),
+	Vector3(12.0, 7.0, -44.0),
+	Vector3(0.0, 9.0, -50.0),   # arena
+	Vector3(0.0, 9.0, -60.0),
 ]
-const PATH_HALF := 1.8
-const PATH_BLEND := 2.6
+const TRAIL_HALF := 2.2
+const TRAIL_BLEND := 3.5
 
-const GULLY_Z := -24.0
-const GULLY_W := 3.2
-const GULLY_FLOOR := -2.0
+const BEACH_C := Vector2(0.0, 50.0)
+const BEACH_R := 9.0
+const BEACH_SOFT := 5.0
+const ARENA_C := Vector2(0.0, -59.0)
+const ARENA_R := 12.0
+const ARENA_SOFT := 2.0
+const ARENA_H := 9.0
 
-const POND_C := Vector2(-38.0, 4.0)
-const POND_R := 4.5
+const POND_C := Vector2(0.0, -8.0)
+const POND_R := 5.0
 const POND_SOFT := 4.5
-const POND_FLOOR := -1.8
+const POND_FLOOR := -1.4
 
 var terrain: Terrain3D = null
 var focus: Node3D = null
@@ -122,55 +111,50 @@ func slope(x: float, z: float) -> float:
 # --- Land shape ---------------------------------------------------------------
 
 func _land_height(x: float, z: float) -> float:
-	var h := 0.45 + 0.22 * _roll.get_noise_2d(x * 0.045 + 37.0, z * 0.045 - 19.0)
-	h += _ridge_height(x, z)
-	h = _path_carve(h, x, z)
-	h = _flatten(h, x, z, SPAWN_C, SPAWN_R, SPAWN_SOFT, SPAWN_H)
-	h = _flatten(h, x, z, SHELF_C, SHELF_R, SHELF_SOFT, SHELF_H)
-	h = _flatten(h, x, z, LOOKOUT_C, LOOKOUT_R, LOOKOUT_SOFT, LOOKOUT_H)
-	h = _gully_carve(h, x, z)
+	var h := 0.5 + 0.22 * _roll.get_noise_2d(x * 0.045 + 37.0, z * 0.045 - 19.0)
+	h += _cliff_height(x, z)
+	h = _flatten(h, x, z, ARENA_C, ARENA_R, ARENA_SOFT, ARENA_H)
+	h = _trail_carve(h, x, z)
+	h = _flatten(h, x, z, BEACH_C, BEACH_R, BEACH_SOFT, 0.5)
 	h = _pond_carve(h, x, z)
 	return _island_falloff(h, x, z)
 
 
-func _ridge_height(x: float, z: float) -> float:
-	var env := 1.0 - smoothstep(55.0, 82.0, absf(x))
-	if env <= 0.0:
+# The raised north end of the island: flat on top with steep faces, so the trail is the way up.
+func _cliff_height(x: float, z: float) -> float:
+	var out := Vector2(maxf(absf(x) - 30.0, 0.0), maxf(z + 42.0, 0.0)).length()
+	if out >= 5.0:
 		return 0.0
-	var crest_h := 16.0 * env * (0.92 + 0.14 * sin(x * 0.17 + 0.4))
-	var zc := -62.0 + 3.0 * sin(x * 0.045)
-	# The south face (toward the player) is short and steep like a cliff; the
-	# north face is long and drops into the sea at the back of the island.
-	var d := z - zc
-	var w := 9.0 if d > 0.0 else 14.0
-	var prof := exp(-(d / w) * (d / w))
-	var g := clampf(crest_h * prof / 7.0, 0.0, 1.0)
-	var bump := 0.9 * _rock.get_noise_2d(x * 0.11 + 5.0, z * 0.11 + 9.0) * g
-	return crest_h * prof + bump
+	var bump := 0.7 * _rock.get_noise_2d(x * 0.11 + 5.0, z * 0.11 + 9.0)
+	return (8.5 + bump) * (1.0 - smoothstep(0.0, 5.0, out))
 
 
-func _path_carve(h: float, x: float, z: float) -> float:
-	if x < 4.0 or x > 42.0 or z < -72.0 or z > -40.0:
-		return h
-	# Use the single nearest point on the whole trail, so a bend never blends
-	# against a far part of the trail with a different height.
+# Nearest point of the trail on the map: x = how far away, y = the trail's height there.
+func _trail_near(x: float, z: float) -> Vector2:
 	var p := Vector2(x, z)
 	var best := INF
-	var by := h
-	for i in PATH.size() - 1:
-		var a: Vector3 = PATH[i]
-		var b: Vector3 = PATH[i + 1]
+	var by := 0.0
+	for i in TRAIL.size() - 1:
+		var a: Vector3 = TRAIL[i]
+		var b: Vector3 = TRAIL[i + 1]
 		var ab := Vector2(b.x - a.x, b.z - a.z)
 		var t := clampf((p - Vector2(a.x, a.z)).dot(ab) / ab.length_squared(), 0.0, 1.0)
-		var q := Vector2(a.x, a.z) + ab * t
-		var d := p.distance_squared_to(q)
+		var d := p.distance_squared_to(Vector2(a.x, a.z) + ab * t)
 		if d < best:
 			best = d
 			by = lerpf(a.y, b.y, t)
-	var dist := sqrt(best)
-	if dist >= PATH_HALF + PATH_BLEND:
+	return Vector2(sqrt(best), by)
+
+
+func trail_distance(x: float, z: float) -> float:
+	return _trail_near(x, z).x
+
+
+func _trail_carve(h: float, x: float, z: float) -> float:
+	var near := _trail_near(x, z)
+	if near.x >= TRAIL_HALF + TRAIL_BLEND:
 		return h
-	return lerpf(h, by, 1.0 - smoothstep(PATH_HALF, PATH_HALF + PATH_BLEND, dist))
+	return lerpf(h, near.y, 1.0 - smoothstep(TRAIL_HALF, TRAIL_HALF + TRAIL_BLEND, near.x))
 
 
 func _flatten(h: float, x: float, z: float, c: Vector2, r: float, soft: float, target: float) -> float:
@@ -178,14 +162,6 @@ func _flatten(h: float, x: float, z: float, c: Vector2, r: float, soft: float, t
 	if d >= r + soft:
 		return h
 	return lerpf(h, target, 1.0 - smoothstep(r, r + soft, d))
-
-
-func _gully_carve(h: float, x: float, z: float) -> float:
-	var env := 1.0 - smoothstep(72.0, 86.0, absf(x))
-	if env <= 0.0:
-		return h
-	var w := exp(-pow((z - GULLY_Z) / GULLY_W, 2.0)) * env
-	return lerpf(h, GULLY_FLOOR, w)
 
 
 func _pond_carve(h: float, x: float, z: float) -> float:

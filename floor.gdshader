@@ -53,7 +53,22 @@ uniform vec4 floor_color : source_color = vec4(0.1725, 0.2039, 0.1412, 1.0);  //
 uniform float noise_amount : hint_range(0.0, 1.0) = 0.75;
 // How much of the colour is left in shadow.
 uniform float shadow_level : hint_range(0.0, 1.0) = 0.55;
+uniform vec4 trail_color : source_color = vec4(0.30, 0.235, 0.165, 1.0);
+uniform vec4 sand_color : source_color = vec4(0.49, 0.41, 0.29, 1.0);
 group_uniforms;
+
+// The trail on the ground, the same points as TRAIL in world_terrain.gd.
+const vec2 TRAIL[11] = { vec2(0.0, 48.0), vec2(-6.0, 36.0), vec2(8.0, 24.0), vec2(-4.0, 12.0), vec2(0.0, 2.0), vec2(0.0, -18.0), vec2(14.0, -25.0), vec2(22.0, -35.0), vec2(12.0, -44.0), vec2(0.0, -50.0), vec2(0.0, -60.0) };
+
+float trail_distance(vec2 p) {
+	float best = 1000.0;
+	for (int i = 0; i < 10; i++) {
+		vec2 ab = TRAIL[i + 1] - TRAIL[i];
+		float t = clamp(dot(p - TRAIL[i], ab) / dot(ab, ab), 0.0, 1.0);
+		best = min(best, distance(p, TRAIL[i] + ab * t));
+	}
+	return best;
+}
 
 // Varyings & Types
 // Some are required for editor functions
@@ -287,7 +302,12 @@ void fragment() {
 	float near = 1.0 - smoothstep(14.0, 36.0, distance(v_vertex, v_camera_pos));
 	float patches = ground_noise(v_vertex.xz * 0.22) - 0.5;
 	float grain = (ground_noise(v_vertex.xz * 1.7 + 31.0) - 0.5) * near;
-	ALBEDO = floor_color.rgb * (1.0 + (patches * 0.7 + grain * 0.5) * noise_amount);
+	// Beach sand at the south end, then the trodden trail over it, both with ragged edges.
+	float ragged = ground_noise(v_vertex.xz * 0.9 + 7.0) - 0.5;
+	vec3 base = mix(floor_color.rgb, sand_color.rgb, smoothstep(39.0, 45.0, v_vertex.z + ragged * 5.0));
+	float on_trail = 1.0 - smoothstep(1.2, 2.2, trail_distance(v_vertex.xz) + ragged * 1.2);
+	base = mix(base, trail_color.rgb, on_trail);
+	ALBEDO = base * (1.0 + (patches * 0.7 + grain * 0.5) * noise_amount);
 	ROUGHNESS = 1.0;
 	// The shadowed share is always shown; light() adds the rest where the sun reaches.
 	EMISSION = ALBEDO * shadow_level;

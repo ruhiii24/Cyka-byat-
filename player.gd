@@ -994,7 +994,7 @@ func _get_move_input() -> Vector2:
 func _physics_process(delta: float) -> void:
 	pivot.rotation = Vector3(cam_pitch, cam_yaw, 0)
 	if global_position.y < FALL_Y:
-		global_position = Vector3(0, 1, 4)
+		global_position = Vector3(0, 1.8, 48)
 		velocity = Vector3.ZERO
 		climbing = false
 		_end_roll()

@@ -30,7 +30,7 @@ const FLOORS := [
 		"sun": Color("e6d2ae"),
 		"fog": 0.007,
 		"sat": 0.85,
-		"chest": Vector3(0, 0, -41),
+		"chest": Vector3(0, 0, -63),
 		"boss": "Mask-Breaker",
 		"lines": [
 			"The guardian shatters into dust.",
@@ -45,7 +45,7 @@ const FLOORS := [
 		"sun": Color("cf9560"),
 		"fog": 0.010,
 		"sat": 0.8,
-		"chest": Vector3(-12, 0, 16),
+		"chest": Vector3(-11, 0, 18),
 		"boss": "Hollow Hound",
 		"lines": [
 			"The big one falls, and floor two goes quiet.",
@@ -60,7 +60,7 @@ const FLOORS := [
 		"sun": Color("8599b5"),
 		"fog": 0.013,
 		"sat": 0.68,
-		"chest": Vector3(16, 0, 20),
+		"chest": Vector3(14, 0, 12),
 		"boss": "The Gate Warden",
 		"lines": [
 			"The Gate Warden comes apart, its mask cracking in two.",
@@ -68,6 +68,13 @@ const FLOORS := [
 			"Something much bigger is waking up between her and that cage...",
 		],
 	},
+]
+
+# Where she starts, on the beach, and where the Hollows wait along the trail.
+const SPAWN := Vector3(0.0, 0.0, 48.0)
+const HOLLOW_SPOTS: Array[Vector2] = [
+	Vector2(8, 22), Vector2(-4, 10), Vector2(16, -27), Vector2(3, -55), Vector2(-6, 30),
+	Vector2(1, -22), Vector2(12, -43), Vector2(-7, 13), Vector2(-5, -58),
 ]
 
 var floor_index := 0
@@ -103,22 +110,21 @@ func _ready() -> void:
 	land = LAND.new()
 	add_child(land)
 	await land.build()
-	_build_bridge()
-	_build_stream()
 	_pond_and_forest()
+	_build_gate()
 	_add_grass_and_flowers()
 
 	var touch := preload("res://touch_controls.gd").new()
 	add_child(touch)
 	var player := preload("res://player.gd").new()
-	player.position = Vector3(0, _ground(0.0, 4.0) + 1.0, 4)
+	player.position = Vector3(SPAWN.x, _ground(SPAWN.x, SPAWN.z) + 1.0, SPAWN.z)
 	player.touch = touch
 	add_child(player)
 	# Terrain LODs and collision follow the player around the island.
 	land.focus_on(player)
 
 	var cat := preload("res://cat_companion.gd").new()
-	cat.position = Vector3(1.6, _ground(1.6, 5.2) + 0.5, 5.2)
+	cat.position = Vector3(1.6, _ground(1.6, SPAWN.z + 1.2) + 0.5, SPAWN.z + 1.2)
 	cat.player = player
 	add_child(cat)
 
@@ -199,10 +205,10 @@ func _start_floor(i: int) -> void:
 	if _shaft_mat != null:
 		_shaft_mat.set_shader_parameter("color", f["sun"])
 
-	player_node.global_position = Vector3(0, _ground(0.0, 4.0) + 1.2, 4)
+	player_node.global_position = Vector3(SPAWN.x, _ground(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z)
 	player_node.velocity = Vector3.ZERO
 	player_node.set_physics_process(true)
-	cat_node.global_position = Vector3(1.6, _ground(1.6, 5.2) + 0.2, 5.2)
+	cat_node.global_position = Vector3(1.6, _ground(1.6, SPAWN.z + 1.2) + 0.2, SPAWN.z + 1.2)
 
 	_clear_floor_nodes()
 	hollows_left = 0
@@ -213,10 +219,9 @@ func _start_floor(i: int) -> void:
 func _spawn_wave(count: int) -> void:
 	var kinds := ["grunt", "beast", "brute", "wisp"]
 	for i in count:
-		var a := TAU * float(i) / float(count) + 0.7
-		var r := 9.0 + float(i % 3) * 4.0
-		var px := cos(a) * r
-		var pz := sin(a) * r - 2.0
+		var spot := HOLLOW_SPOTS[i % HOLLOW_SPOTS.size()]
+		var px := spot.x
+		var pz := spot.y
 		var h: CharacterBody3D = preload("res://hollows.gd").new()
 		h.set("kind", kinds[i % kinds.size()])
 		h.position = Vector3(px, _ground(px, pz) + 1.4, pz)
@@ -306,67 +311,46 @@ func _process(delta: float) -> void:
 func _ground(x: float, z: float) -> float:
 	return land.height(x, z)
 
-func _build_bridge() -> void:
-	# Wooden deck over the stream gully: the south end rests on the shore, the
-	# north end on the shelf.
-	var south := _ground(0.0, -17.0)
-	var north := _ground(0.0, -32.0)
-	var tilt := rad_to_deg(atan2(north - south, 15.0))
-	var deck := _add_box(Vector3(0, (south + north) * 0.5, -24.5), Vector3(3.4, 0.25, 15.4), Vector3(tilt, 0, 0), WOOD)
-	deck.name = "Bridge"
+# A plain red gate at the far end of the trail, tall enough to see from the beach.
+func _build_gate() -> void:
+	var y := _ground(0.0, -68.0)
+	var red := Color("7d2f2a")
 	for side in [-1.0, 1.0]:
-		for z in [-17.5, -31.5]:
-			_add_cyl(Vector3(side * 1.7, _ground(side * 1.7, z) + 0.6, z), 0.14, 1.4, WOOD)
-
-func _build_stream() -> void:
-	var stream := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(150, 3.4)
-	stream.mesh = pm
-	stream.material_override = _toon(Color("436e8a"))
-	stream.position = Vector3(0, -1.42, -24.0)
-	stream.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(stream)
+		_add_cyl(Vector3(side * 3.2, y + 3.5, -68.0), 0.4, 7.0, red)
+	_add_box(Vector3(0, y + 7.2, -68.0), Vector3(9.4, 0.6, 0.9), Vector3.ZERO, red)
+	_add_box(Vector3(0, y + 5.8, -68.0), Vector3(7.2, 0.4, 0.5), Vector3.ZERO, red)
 
 func _pond_and_forest() -> void:
 	var pond := MeshInstance3D.new()
 	var pm := CylinderMesh.new()
-	pm.top_radius = 6.8
-	pm.bottom_radius = 6.8
+	pm.top_radius = 7.9
+	pm.bottom_radius = 7.9
 	pm.height = 0.05
-	pm.radial_segments = 16
+	pm.radial_segments = 20
 	pm.rings = 1
 	pond.mesh = pm
 	pond.material_override = PS1.water(Color("436e8a"))
-	pond.position = Vector3(-38, -0.55, 4)
+	pond.position = Vector3(0, -0.15, -8)
 	add_child(pond)
-	for i in 45:   # the ash crowns are wide, and each tree is heavier than the old ones
-		var p := Vector3(randf_range(-60, -14), 0, randf_range(-18, 32))
-		if Vector2(p.x + 38, p.z - 4).length() < 9.5:
+	# stepping stones straight across, tops just above the shore
+	for i in 9:
+		var x := 0.5 if i % 2 == 0 else -0.5
+		_add_cyl(Vector3(x, -0.7, 0.4 - i * 2.05), 0.85, 2.4, STONE.darkened(0.1))
+	# trees framing the forest stretch, clear of the trail and the chests
+	for i in 55:
+		var p := Vector3(randf_range(-28, 28), 0, randf_range(5, 40))
+		if land.trail_distance(p.x, p.z) < 5.0 or _near_chest(p):
 			continue
 		if _ground(p.x, p.z) < 0.15 or land.slope(p.x, p.z) > 0.5:
 			continue
 		_add_tree(p)
-	for i in 14:
-		_add_rock(Vector3(randf_range(-50, 50), 0, randf_range(-15, 40)))
-	for i in 40:   # round bushes like the one at the cliff edge in the video
-		var p := Vector3(randf_range(-45, 45), 0, randf_range(-20, 40))
-		if _blocked(p):
-			continue
-		p.y = _ground(p.x, p.z)
-		if p.y < 0.05 or land.slope(p.x, p.z) > 0.55:
-			continue
-		var b := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		var r := randf_range(0.5, 1.0)
-		sm.radius = r
-		sm.height = r * 1.4
-		sm.radial_segments = 10
-		sm.rings = 5
-		b.mesh = sm
-		b.material_override = PS1.leaf(BUSH.darkened(randf() * 0.15))
-		b.position = p + Vector3(0, r * 0.3, 0)
-		add_child(b)
+
+func _near_chest(p: Vector3) -> bool:
+	for f: Dictionary in FLOORS:
+		var c: Vector3 = f["chest"]
+		if Vector2(p.x - c.x, p.z - c.z).length() < 6.0:
+			return true
+	return false
 
 # --- Grass and flowers -------------------------------------------------------
 
@@ -378,12 +362,12 @@ const GRASS_VIEW := 34.0      # grass cells farther than this from the camera ar
 const FLOWER_VIEW := 46.0
 
 func _blocked(p: Vector3) -> bool:
-	# Keep grass and bushes out of the pond and out from under the bridge.
-	if Vector2(p.x + 38.0, p.z - 4.0).length() < 9.0:
+	# Keep grass off the trail, the beach, the pond and the arena floor.
+	if p.z > 40.0 or land.trail_distance(p.x, p.z) < 2.4:
 		return true
-	if absf(p.x) < 3.0 and p.z < -16.0 and p.z > -33.0:
+	if Vector2(p.x, p.z + 8.0).length() < 8.6:
 		return true
-	return false
+	return Vector2(p.x, p.z + 59.0).length() < 9.0
 
 func _add_grass_and_flowers() -> void:
 	# Blade: three crossed triangles, 1 m tall, origin at the base.
@@ -433,7 +417,7 @@ void light() {
 
 	var gt: Array[Transform3D] = []
 	for i in 9000:
-		var p := Vector3(randf_range(-48, 48), 0, randf_range(-45, 50))
+		var p := Vector3(randf_range(-40, 40), 0, randf_range(-70, 42))
 		if _blocked(p):
 			continue
 		p.y = _ground(p.x, p.z)
@@ -459,7 +443,7 @@ void light() {
 	var ft: Array[Transform3D] = []
 	var fc: Array[Color] = []
 	for i in 320:
-		var p := Vector3(randf_range(-45, 45), 0, randf_range(-40, 45))
+		var p := Vector3(randf_range(-40, 40), 0, randf_range(-70, 42))
 		if _blocked(p):
 			continue
 		p.y = _ground(p.x, p.z)
