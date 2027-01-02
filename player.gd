@@ -278,7 +278,9 @@ const LINING_SHARE := 0.9      # how purely limb-bound a vertex has to be to cou
 # inside this band (mesh units) is the bottom edge of the skirt, never a leg.
 const HEM_EDGE_LOW := -0.375
 const HEM_EDGE_HIGH := -0.2
-const HEM_EDGE_CELL := 0.02    # the nearest skirt cloth is never further than this from the edge
+const HEM_RING_TOP := -0.335   # under this, the rings that started out partly on her legs
+const HEM_EDGE_CELL := 0.02    # spatial bucket size for the search
+const HEM_EDGE_RINGS := 4      # buckets searched outward: the cloth is always within 0.07
 
 func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 	var n := skel.get_bone_count()
@@ -388,7 +390,7 @@ func _dress_hem_lining(arrays: Array, skirt: PackedByteArray, limb: PackedByteAr
 					bones[v * 4 + k] = bones[near * 4 + k]
 					weights[v * 4 + k] = weights[near * 4 + k]
 				changed = true
-	if hem_edge and _bind_hem_edge(src_verts, bones, weights, on_skirt, on_limb):
+	if hem_edge and _bind_hem_edge(src_verts, bones, weights, skirt, limb, on_limb):
 		changed = true
 	# hand the edited copies back, so the rebuilt mesh is sure to carry them
 	arrays[Mesh.ARRAY_BONES] = bones
@@ -396,40 +398,61 @@ func _dress_hem_lining(arrays: Array, skirt: PackedByteArray, limb: PackedByteAr
 	return changed
 
 func _bind_hem_edge(src: PackedVector3Array, bones: PackedInt32Array, weights: PackedFloat32Array,
-		on_skirt: PackedFloat32Array, on_limb: PackedFloat32Array) -> bool:
-	# The last centimetre and a half of the hem came skinned to the shins, so every step dragged
-	# the bottom of the skirt out after the leg. Each of those vertices takes the weights of the
-	# nearest skirt cloth above it.
+		skirt: PackedByteArray, limb: PackedByteArray, on_limb: PackedFloat32Array) -> bool:
+	# The bottom rings of the hem came skinned to the shins and hips, so the legs dragged them
+	# along and they stayed behind when the skirt opened over her knees to sit. Each of those
+	# vertices takes the weights of the nearest cloth that hangs fully from the skirt bones.
+	var loose := PackedInt32Array()
 	var cells := {}
 	for v in src.size():
-		if on_skirt[v] <= 0.5 or on_limb[v] > 0.05:
-			continue
-		var key := Vector3i((src[v] / HEM_EDGE_CELL).floor())
-		if not cells.has(key):
-			cells[key] = []
-		(cells[key] as Array).append(v)
+		var y := src[v].y
+		var s := 0.0    # the shares as the lining pass above left them
+		var l := 0.0
+		for k in 4:
+			var b := bones[v * 4 + k]
+			if b < 0 or b >= skirt.size():
+				continue
+			if skirt[b] == 1:
+				s += weights[v * 4 + k]
+			elif limb[b] == 1:
+				l += weights[v * 4 + k]
+		var in_band := y >= HEM_EDGE_LOW and y <= HEM_EDGE_HIGH
+		if in_band and ((on_limb[v] > 0.05 and y <= HEM_RING_TOP) or (l > 0.05 and s <= 0.05)):
+			loose.append(v)
+		elif s > 0.9 and l <= 0.05:
+			var key := Vector3i((src[v] / HEM_EDGE_CELL).floor())
+			if not cells.has(key):
+				cells[key] = []
+			(cells[key] as Array).append(v)
 	var changed := false
-	for v in src.size():
-		var at := src[v]
-		if on_limb[v] <= 0.05 or on_skirt[v] > 0.05 or at.y < HEM_EDGE_LOW or at.y > HEM_EDGE_HIGH:
-			continue
-		var base := Vector3i((at / HEM_EDGE_CELL).floor())
-		var best := -1
-		var best_d := HEM_EDGE_CELL * HEM_EDGE_CELL
-		for dx in 3:
-			for dy in 3:
-				for dz in 3:
-					for i: int in cells.get(base + Vector3i(dx - 1, dy - 1, dz - 1), []):
-						var d := at.distance_squared_to(src[i])
-						if d < best_d:
-							best_d = d
-							best = i
+	for v in loose:
+		var best := _nearest_cloth(cells, src, src[v])
 		if best >= 0:
 			for k in 4:
 				bones[v * 4 + k] = bones[best * 4 + k]
 				weights[v * 4 + k] = weights[best * 4 + k]
 			changed = true
 	return changed
+
+func _nearest_cloth(cells: Dictionary, src: PackedVector3Array, at: Vector3) -> int:
+	# Looks one shell of buckets further out each time, and stops once nothing closer can exist.
+	var base := Vector3i((at / HEM_EDGE_CELL).floor())
+	var best := -1
+	var best_d := INF
+	for r in HEM_EDGE_RINGS + 1:
+		for dx in range(-r, r + 1):
+			for dy in range(-r, r + 1):
+				for dz in range(-r, r + 1):
+					if maxi(maxi(absi(dx), absi(dy)), absi(dz)) != r:
+						continue
+					for i: int in cells.get(base + Vector3i(dx, dy, dz), []):
+						var d := at.distance_squared_to(src[i])
+						if d < best_d:
+							best_d = d
+							best = i
+		if best >= 0 and best_d <= pow(r * HEM_EDGE_CELL, 2):
+			break
+	return best
 
 func _cell(p: Vector3) -> Vector3i:
 	return Vector3i(floori(p.x / LINING_CELL), floori(p.y / LINING_CELL), floori(p.z / LINING_CELL))
