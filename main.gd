@@ -112,6 +112,9 @@ func _ready() -> void:
 	await land.build()
 	_pond_and_forest()
 	_build_gate()
+	var beach: Node3D = preload("res://beach.gd").new()
+	beach.set("land", land)
+	add_child(beach)
 	_add_grass_and_flowers()
 
 	var touch := preload("res://touch_controls.gd").new()
@@ -339,7 +342,8 @@ func _pond_and_forest() -> void:
 	# trees framing the forest stretch, clear of the trail and the chests
 	for i in 55:
 		var p := Vector3(randf_range(-28, 28), 0, randf_range(5, 40))
-		if land.trail_distance(p.x, p.z) < 5.0 or _near_chest(p):
+		# the strip down the middle stays open so the gate shows from the beach
+		if absf(p.x) < 5.0 or land.trail_distance(p.x, p.z) < 5.0 or _near_chest(p):
 			continue
 		if _ground(p.x, p.z) < 0.15 or land.slope(p.x, p.z) > 0.5:
 			continue

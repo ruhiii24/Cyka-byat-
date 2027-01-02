@@ -307,6 +307,11 @@ void fragment() {
 	vec3 base = mix(floor_color.rgb, sand_color.rgb, smoothstep(39.0, 45.0, v_vertex.z + ragged * 5.0));
 	float on_trail = 1.0 - smoothstep(1.2, 2.2, trail_distance(v_vertex.xz) + ragged * 1.2);
 	base = mix(base, trail_color.rgb, on_trail);
+	// The shoreline: the sea sits at y = -4 (_add_sea in main.gd). Wet sand just above it,
+	// and a line of foam that slides up and down.
+	float tide = v_vertex.y + 4.0 - sin(TIME * 0.9 + v_vertex.x * 0.25) * 0.18 - ragged * 0.3;
+	base = mix(base, base * 0.65, 1.0 - smoothstep(0.4, 1.2, tide));
+	base = mix(base, vec3(0.50, 0.56, 0.55), 1.0 - smoothstep(0.08, 0.22, abs(tide - 0.15)));
 	ALBEDO = base * (1.0 + (patches * 0.7 + grain * 0.5) * noise_amount);
 	ROUGHNESS = 1.0;
 	// The shadowed share is always shown; light() adds the rest where the sun reaches.
