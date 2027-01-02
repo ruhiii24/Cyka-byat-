@@ -404,6 +404,9 @@ static func sea(c: Color) -> ShaderMaterial:
 			"vec3 wa = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;\n\tvec2 uv = vec2(wa.x + wa.z, wa.y + wa.z) * tex_scale;").replace(
 			"(grain - 0.5) * tex_amount", "(grain - 0.5) * tex_amount * (1.0 - smoothstep(25.0, 60.0, length(VERTEX)))").replace(
 			"smoothstep(20.0, 40.0, length(VERTEX))", "smoothstep(40.0, 90.0, length(VERTEX))")
+	# the sheet has no thickness, so draw its underside too: from under the sea it is the ceiling,
+	# as the bottom face of the pond's disc is
+	shader.code = shader.code.replace("cull_back", "cull_disabled")
 	m.shader = shader
 	m.set_shader_parameter("snap_grid", 1000000.0)
 	return m

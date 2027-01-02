@@ -31,7 +31,9 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	var main := get_viewport().get_camera_3d()
 	var at_pond := main != null and main.global_position.distance_to(center) < RANGE
-	var at_sea := main != null and not at_pond and main.global_position.z > BEACH_Z
+	# under the sea counts too, on whichever side of the island she went in
+	var at_sea := main != null and not at_pond \
+			and (main.global_position.z > BEACH_Z or main.global_position.y < SEA_Y)
 	var on := at_pond or at_sea
 	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
 	water.set_shader_parameter("mirror_on", 1.0 if at_pond else 0.0)
