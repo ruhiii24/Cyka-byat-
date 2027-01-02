@@ -393,6 +393,21 @@ uniform float mirror_on = 0.0;""")
 	m.shader = _water_shader
 	return m
 
+# The sea: the pond's water on a sheet 4 km wide. Its two huge triangles cannot take the vertex
+# snap or the warped grain, so the grain is laid from world position and fades out with distance,
+# and the light net reaches further before it fades.
+static func sea(c: Color) -> ShaderMaterial:
+	var m := water(c)
+	var shader := Shader.new()
+	shader.code = m.shader.code.replace(
+			"vec2 uv = uv_affine / max(abs(w_affine), 0.0001);",
+			"vec3 wa = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;\n\tvec2 uv = vec2(wa.x + wa.z, wa.y + wa.z) * tex_scale;").replace(
+			"(grain - 0.5) * tex_amount", "(grain - 0.5) * tex_amount * (1.0 - smoothstep(25.0, 60.0, length(VERTEX)))").replace(
+			"smoothstep(20.0, 40.0, length(VERTEX))", "smoothstep(40.0, 90.0, length(VERTEX))")
+	m.shader = shader
+	m.set_shader_parameter("snap_grid", 1000000.0)
+	return m
+
 static func _grain() -> ImageTexture:
 	if _grain_tex != null:
 		return _grain_tex
