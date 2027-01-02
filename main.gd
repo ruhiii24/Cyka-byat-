@@ -1,6 +1,6 @@
 extends Node3D
 # Stylised world: toon-shaded props on a Terrain3D height ridge island over a blue sea,
-# soft pastel sky with drifting clouds, swaying grass, flower spikes.
+# soft pastel sky with drifting clouds (Sky3D), swaying grass, flower spikes.
 # Everything is built in code. Player spawns at (0, 1, 4) facing -Z.
 
 # Late-90s palette. Every colour is already pushed towards dust and moss before
@@ -18,7 +18,6 @@ const HORIZON := Color("93a3ad")
 
 const LAND := preload("res://world_terrain.gd")
 var land: Node3D = null
-var clouds: Array[Node3D] = []
 
 # Each floor is the same island, pushed darker and stranger, with a bigger Hollow wave.
 # Clearing a wave plays a cutscene, then the next floor starts (no stairs between floors).
@@ -88,7 +87,7 @@ var player_node: Node3D = null
 var cat_node: Node3D = null
 var env: Environment = null
 var sun: DirectionalLight3D = null
-var sky_mat: ProceduralSkyMaterial = null
+var sky3d: Node = null    # the Sky3D addon: sky, sun, moon, stars, clouds
 var cutscene: CanvasLayer = null
 var hud: Label = null
 var skill_bar: CanvasLayer = null
@@ -111,7 +110,7 @@ func _ready() -> void:
 	seed(7)
 	_add_environment()
 	_add_sea()
-	_add_clouds()
+	_skip_cloud_rolls()
 	land = LAND.new()
 	add_child(land)
 	await land.build()
@@ -158,6 +157,16 @@ func _ready() -> void:
 		cat.call("react", id))
 	_add_hud_and_cutscene()
 	_intro()
+
+# The old mesh clouds drew random numbers here. Sky3D replaces them, but the same number of
+# draws is still made so that nothing placed afterwards moves.
+func _skip_cloud_rolls() -> void:
+	for i in 16:
+		for n in 3:
+			randf()
+		for j in randi_range(3, 5):
+			for n in 4:
+				randf()
 
 # --- Floors -------------------------------------------------------------------
 
@@ -206,27 +215,17 @@ func _start_floor(i: int) -> void:
 	floor_index = i
 	var f: Dictionary = FLOORS[i]
 
-	# The sky is only lifted a little off the floor colour: hazy, dusty air, not
-	# the pastel wash the island used to sit in.
-	# The haze takes half its colour from the sun, so the air around the light rays matches them.
-	# Fog and the shade fill both come from the horizon, so they follow it on every floor.
-	sky_mat.sky_top_color = (f["sky"] as Color).lightened(0.10).lerp(f["sun"], 0.15)
-	sky_mat.sky_horizon_color = (f["sky"] as Color).lightened(0.32).lerp(f["sun"], 0.5)
-	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
-	sky_mat.ground_bottom_color = (f["sky"] as Color).lightened(0.15)
-	env.fog_light_color = sky_mat.sky_horizon_color
-	# Ambient is taken from the sky, so the shadow side of everything picks up the
-	# floor's mood instead of the same neutral fill on every floor.
-	env.ambient_light_color = (sky_mat.sky_horizon_color as Color).darkened(0.3)
-	env.fog_density = f["fog"]
-	env.adjustment_saturation = f["sat"]
-	sun.light_color = f["sun"]
-	# a boss fight may have left the light dimmed
+	# a boss fight may have left the sky dimmed
 	if _dusk != null:
 		_dusk.kill()
-	sun.light_energy = SUN_ENERGY
-	if _shaft_mat != null:
-		_shaft_mat.set_shader_parameter("color", f["sun"])
+	_set_sky_floor(i)
+	# The haze takes half its colour from the sun, so the air around the light rays matches them.
+	# Fog and the shade fill follow it on every floor. Set after the sky, which also writes ambient.
+	var horizon := (f["sky"] as Color).lightened(0.32).lerp(f["sun"], 0.5)
+	env.fog_light_color = horizon
+	env.ambient_light_color = horizon.darkened(0.12)
+	env.fog_density = f["fog"]
+	env.adjustment_saturation = f["sat"]
 
 	player_node.global_position = Vector3(SPAWN.x, _ground(SPAWN.x, SPAWN.z) + 1.2, SPAWN.z)
 	player_node.velocity = Vector3.ZERO
@@ -330,13 +329,14 @@ const STORM := Color("1c2742")   # the night sky of the last floor
 var _dusk: Tween = null
 
 func _darken_sky() -> void:
-	var horizon := sky_mat.sky_horizon_color.lerp(STORM, 0.65)
+	var dome: Node = sky3d.get("sky")
+	var tint: Color = dome.get("atm_day_tint")
+	var horizon: Color = env.fog_light_color.lerp(STORM, 0.65)
 	_dusk = create_tween().set_parallel(true)
-	_dusk.tween_property(sky_mat, "sky_top_color", sky_mat.sky_top_color.lerp(STORM, 0.75), 3.0)
-	_dusk.tween_property(sky_mat, "sky_horizon_color", horizon, 3.0)
-	_dusk.tween_property(sky_mat, "ground_horizon_color", horizon, 3.0)
+	_dusk.tween_property(dome, "atm_day_tint", tint.lerp(STORM, 0.75), 3.0)
+	_dusk.tween_property(dome, "exposure", 0.45, 3.0)
 	_dusk.tween_property(env, "fog_light_color", horizon, 3.0)
-	_dusk.tween_property(env, "ambient_light_color", horizon.darkened(0.3), 3.0)
+	_dusk.tween_property(env, "ambient_light_color", horizon.darkened(0.12), 3.0)
 	_dusk.tween_property(sun, "light_energy", 0.5, 3.0)
 
 func _update_hud() -> void:
@@ -361,12 +361,6 @@ func _floor_clear() -> void:
 		player_node.set_physics_process(true)
 		return
 	_start_floor(floor_index + 1)
-
-func _process(delta: float) -> void:
-	for c in clouds:
-		c.position.x += delta * 1.2
-		if c.position.x > 220.0:
-			c.position.x = -220.0
 
 # --- Structures --------------------------------------------------------------
 
@@ -632,20 +626,21 @@ func _add_rock(pos: Vector3) -> void:
 	var s := randf_range(0.6, 1.4)
 	_add_box(pos + Vector3(0, s * 0.4, 0), Vector3(s * 1.4, s * 0.8, s), Vector3(0, randf() * 180, 0), STONE.darkened(0.1))
 
-# --- Sky, sea, clouds ----------------------------------------------------------
+# --- Sky, sea ----------------------------------------------------------
 
 func _add_environment() -> void:
-	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("42607f")
-	sky_mat.sky_horizon_color = HORIZON
-	sky_mat.ground_horizon_color = HORIZON
-	sky_mat.ground_bottom_color = Color("6d7f8b")
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
+	# Sky3D makes its own Environment and sky; the settings below are then laid over it.
+	sky3d = SKY3D.new()
+	add_child(sky3d)
+	sky3d.set("game_time_enabled", false)   # each floor holds its own hour
+	sky3d.set("fog_enabled", false)         # the built-in fog below is much cheaper on a phone
+	sky3d.set("sky_contribution", 0.0)      # the shade fill is the floor colour, not the sky
+	sky3d.set("wind_speed", 4.0)
 
-	env = Environment.new()
+	env = sky3d.get("environment")
 	env.background_mode = Environment.BG_SKY
-	env.sky = sky
+	env.sky.radiance_size = Sky.RADIANCE_SIZE_64
+	env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL   # clouds move, so spread the redraw out
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("93a2b5")   # cool fill, replaced per floor from the sky
 	env.ambient_light_energy = 0.30   # low ambient: PS1 shading needs a dark side to band against
@@ -669,14 +664,42 @@ func _add_environment() -> void:
 	env.adjustment_saturation = 0.82
 	env.adjustment_contrast = 1.06   # a touch crushed, like a composite signal losing detail
 	env.adjustment_brightness = 0.97
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
 
-	sun = DirectionalLight3D.new()
-	# A low sun: long raking shadows are most of what made those old rooms moody.
-	sun.rotation_degrees = Vector3(-32, -35, 0)
-	sun.light_color = Color("e6d2ae")
+	_set_sky_floor(0)
+
+# Where the sun stands on each floor, in degrees from straight up (past 90 = below the horizon).
+const SUN_ZENITH := [58.0, 74.0, 115.0]
+const MOON_ZENITH := 50.0
+const LIGHT_AZIMUTH := -35.0
+
+# Points the sky at this floor's hour and leaves `sun` as the one light that is on
+# (the sun by day, the moon at night). The grass shader would count two lights twice.
+func _set_sky_floor(i: int) -> void:
+	var f: Dictionary = FLOORS[i]
+	var night: bool = SUN_ZENITH[i] > 90.0
+	var dome: Node = sky3d.get("sky")
+	dome.set("exposure", 1.0)
+	dome.set("sun_light_color", f["sun"])
+	dome.set("sun_horizon_light_color", f["sun"])
+	var day_tint := Color(0.81, 0.91, 1.0)
+	if i == 1:
+		day_tint = (f["sky"] as Color).lightened(0.4)
+	dome.set("atm_day_tint", day_tint)
+	dome.set("atm_horizon_light_tint", f["sun"])
+	dome.set("atm_night_tint", (f["sky"] as Color).lightened(0.15))
+	dome.set("ground_color", (f["sky"] as Color).lightened(0.15))
+	dome.set("sun_azimuth", deg_to_rad(LIGHT_AZIMUTH))
+	dome.set("sun_altitude", deg_to_rad(SUN_ZENITH[i]))
+	dome.set("moon_azimuth", deg_to_rad(LIGHT_AZIMUTH))
+	dome.set("moon_altitude", deg_to_rad(MOON_ZENITH))
+
+	var day_light: DirectionalLight3D = sky3d.get("sun")
+	var night_light: DirectionalLight3D = sky3d.get("moon")
+	sun = night_light if night else day_light
+	var off: DirectionalLight3D = day_light if night else night_light
+	off.visible = false
+	sun.visible = true
+	sun.light_color = f["sun"]
 	sun.light_energy = SUN_ENERGY   # under 1.0 keeps the lit side off the clipping point
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.5   # soft edges on the low sun's long shadows
@@ -684,7 +707,9 @@ func _add_environment() -> void:
 	# setup drew every shadow caster four times each frame, the biggest phone cost.
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 48.0
-	add_child(sun)
+	if _shaft_mat != null:
+		_shaft_mat.set_shader_parameter("color", f["sun"])
+		_shaft_mat.set_shader_parameter("fall", -sun.global_transform.basis.z)
 
 var _sea_mat: ShaderMaterial = null
 
@@ -701,31 +726,10 @@ func _add_sea() -> void:
 	sea.layers = 4   # left out of the reflection
 	add_child(sea)
 
-func _add_clouds() -> void:
-	var cmat := StandardMaterial3D.new()
-	cmat.albedo_color = Color(0.68, 0.70, 0.73)   # overcast cloud, not paper white
-	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	for i in 16:
-		var c := Node3D.new()
-		c.position = Vector3(randf_range(-220, 220), randf_range(28, 55), randf_range(-170, 40))
-		for j in randi_range(3, 5):
-			var mi := MeshInstance3D.new()
-			var sm := SphereMesh.new()
-			sm.radial_segments = 10
-			sm.rings = 5
-			mi.mesh = sm
-			mi.material_override = cmat
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var r := randf_range(6.0, 11.0)
-			mi.scale = Vector3(r * 2.0, r * 1.1, r * 1.5)
-			mi.position = Vector3(j * 9.0 - 18.0 + randf_range(-3, 3), randf_range(-1.5, 2.0), randf_range(-3, 3))
-			c.add_child(mi)
-		add_child(c)
-		clouds.append(c)
-
 # --- Builders ----------------------------------------------------------------
 
 const PS1 := preload("res://ps1.gd")
+const SKY3D := preload("res://addons/sky_3d/src/Sky3D.gd")
 
 # Whole world shares the PS1 material library, so sky, cliffs and characters
 # never drift apart in style.

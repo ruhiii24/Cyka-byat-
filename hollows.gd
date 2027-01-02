@@ -174,6 +174,8 @@ func hurt(dmg: int) -> void:
 	if not alive:
 		return
 	hp -= dmg
+	GodFeel.hit_stop(0.05, 0.05)
+	GodFeel.shake_3d(0.4)
 	if hp <= 0:
 		kill()
 		return

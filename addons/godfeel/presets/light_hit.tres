@@ -1,0 +1,51 @@
+; What: 4 pre-tuned .tres feel recipes (light_hit, heavy_hit, ui_pop, explosion) built straight out of our feedback bricks.
+
+; Why: A developer can install GodFeel, type GodFeel.play_preset("heavy_hit", enemy),
+;   and get AAA-feeling impact in 5 seconds—no setup required!
+
+; Cool Parity Trick: Notice how light_hit, heavy_hit, and explosion include both 2D and 3D camera feedbacks.
+; If you play "heavy_hit" in a 2D game, GFShake3D sees there is no Camera3D and silently skips itself—so the exact same preset works seamlessly in both 2D and 3D games!
+
+[gd_resource type="Resource" script_class="GodFeelPreset" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://addons/godfeel/core/godfeel_preset.gd" id="1_preset"]
+[ext_resource type="Script" path="res://addons/godfeel/core/godfeel_feedback.gd" id="2_fb"]
+[ext_resource type="Script" path="res://addons/godfeel/feedbacks/gf_punch_scale.gd" id="3_scale"]
+[ext_resource type="Script" path="res://addons/godfeel/feedbacks/gf_hit_flash.gd" id="4_flash"]
+[ext_resource type="Script" path="res://addons/godfeel/feedbacks/gf_shake_2d.gd" id="5_shake2d"]
+[ext_resource type="Script" path="res://addons/godfeel/feedbacks/gf_shake_3d.gd" id="6_shake3d"]
+
+[sub_resource type="Resource" id="Resource_scale"]
+script = ExtResource("3_scale")
+label = "Light Squash"
+punch_2d = Vector2(1.18, 0.86)
+punch_3d = Vector3(1.18, 0.86, 1.18)
+duration = 0.14
+
+[sub_resource type="Resource" id="Resource_flash"]
+script = ExtResource("4_flash")
+label = "Quick Flash"
+duration = 0.08
+use_shader = false
+
+[sub_resource type="Resource" id="Resource_shake2d"]
+script = ExtResource("5_shake2d")
+label = "Subtle Shake 2D"
+trauma = 0.25
+max_offset = Vector2(10, 10)
+max_roll = 0.03
+decay = 2.4
+
+[sub_resource type="Resource" id="Resource_shake3d"]
+script = ExtResource("6_shake3d")
+label = "Subtle Shake 3D"
+trauma = 0.22
+max_offset = Vector3(0.12, 0.12, 0.05)
+max_rotation = Vector3(0.02, 0.02, 0.03)
+decay = 2.4
+
+[resource]
+script = ExtResource("1_preset")
+preset_name = &"light_hit"
+description = "Snappy light hit: subtle squash, quick damage blink, and micro camera shake."
+feedbacks = Array[ExtResource("2_fb")]([SubResource("Resource_scale"), SubResource("Resource_flash"), SubResource("Resource_shake2d"), SubResource("Resource_shake3d")])

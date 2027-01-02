@@ -18,6 +18,10 @@ config/name="Cozy Climb"
 run/main_scene="uid://b3gq8ixvw4biu"
 config/features=PackedStringArray("4.7")
 
+[autoload]
+
+GodFeel="*res://addons/godfeel/core/godfeel_manager.gd"
+
 [display]
 
 window/size/viewport_width=640

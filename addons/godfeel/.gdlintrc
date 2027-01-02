@@ -1,0 +1,9 @@
+excluded_directories: !!set
+  .git: null
+  .godot: null
+  .venv: null
+max-line-length: 100
+max-public-methods: 30
+function-arguments-number: 8
+max-returns: 8
+max-file-lines: 600

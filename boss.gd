@@ -150,6 +150,8 @@ func _slam() -> void:
 		return
 	var d: Vector3 = player.global_position - global_position
 	d.y = 0.0
+	if d.length() <= SLAM_RADIUS * 2.5:
+		GodFeel.shake_3d(0.75)
 	if d.length() <= SLAM_RADIUS:
 		bump_cd = 0.0
 		_shove(d, 16.0)
@@ -210,6 +212,8 @@ func hurt(dmg: int) -> void:
 	if not alive:
 		return
 	hp -= dmg
+	GodFeel.hit_stop(0.07, 0.05)
+	GodFeel.shake_3d(0.45)
 	if hp <= 0:
 		kill()
 		return

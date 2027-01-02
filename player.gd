@@ -142,6 +142,8 @@ func bump(dir: Vector3, force := 8.0) -> void:
 	knock_t = 0.32
 	velocity.y = maxf(velocity.y, 4.2)
 	jumps_used = mini(jumps_used, 1)
+	GodFeel.shake_3d(0.55)
+	GodFeel.screen_vignette(Color(0.5, 0.03, 0.08), 0.8, 0.45)
 
 func _on_touch_look(d: Vector2) -> void:
 	cam_yaw -= d.x * 0.005
@@ -1182,6 +1184,7 @@ func _physics_process(delta: float) -> void:
 		wall_mode = ""
 		wall_t = 0.0
 		if pre_vy < -ROLL_MIN_FALL_SPEED:
+			GodFeel.shake_3d(0.35)
 			_roll()
 
 	fx_run.emitting = now_on_floor and Vector2(velocity.x, velocity.z).length() > 2.0

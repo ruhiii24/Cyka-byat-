@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="GodFeelPreset" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://addons/godfeel/core/godfeel_preset.gd" id="1_preset"]
+[ext_resource type="Script" path="res://addons/godfeel/core/godfeel_feedback.gd" id="2_fb"]
+[ext_resource type="Script" path="res://addons/godfeel/feedbacks/gf_punch_scale.gd" id="3_scale"]
+[ext_resource type="Script" path="res://addons/godfeel/feedbacks/gf_punch_rotation.gd" id="4_rot"]
+
+[sub_resource type="Resource" id="Resource_scale"]
+script = ExtResource("3_scale")
+label = "Button Pop"
+punch_2d = Vector2(1.16, 0.88)
+punch_3d = Vector3(1.16, 0.88, 1.16)
+duration = 0.18
+auto_center_pivot = true
+
+[sub_resource type="Resource" id="Resource_rot"]
+script = ExtResource("4_rot")
+label = "Playful Tilt"
+angle_degrees = 4.0
+randomize_sign = true
+auto_center_pivot = true
+duration = 0.14
+
+[resource]
+script = ExtResource("1_preset")
+preset_name = &"ui_pop"
+description = "Tactile Nintendo-style UI button and card pop with auto-centered pivot."
+feedbacks = Array[ExtResource("2_fb")]([SubResource("Resource_scale"), SubResource("Resource_rot")])
