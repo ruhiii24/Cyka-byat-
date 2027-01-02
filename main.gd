@@ -120,6 +120,10 @@ func _ready() -> void:
 	var pond_dressing: Node3D = preload("res://pond.gd").new()
 	pond_dressing.set("land", land)
 	add_child(pond_dressing)
+	for script in [preload("res://climb.gd")]:
+		var part: Node3D = script.new()
+		part.set("land", land)
+		add_child(part)
 	_build_gate()
 	var beach: Node3D = preload("res://beach.gd").new()
 	beach.set("land", land)
