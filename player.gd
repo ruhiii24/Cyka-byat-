@@ -274,6 +274,11 @@ const LIMB_BONES := ["thigh.L", "shin.L", "foot.L", "thigh.R", "shin.R", "foot.R
 const LINING_REACH := 0.006    # a lining vertex this close to cloth belongs to that cloth
 const LINING_CELL := 0.006     # spatial bucket size for that search
 const LINING_SHARE := 0.9      # how purely limb-bound a vertex has to be to count as lining
+# The reaper's hem ends at -0.365 and her bare shins only start below -0.39, so anything leg-bound
+# inside this band (mesh units) is the bottom edge of the skirt, never a leg.
+const HEM_EDGE_LOW := -0.375
+const HEM_EDGE_HIGH := -0.2
+const HEM_EDGE_CELL := 0.02    # the nearest skirt cloth is never further than this from the edge
 
 func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 	var n := skel.get_bone_count()
@@ -293,6 +298,8 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 			has_limb = true
 	if not has_limb:
 		return
+	# only the reaper has bend bones, and the band above was measured on her mesh
+	var hem_edge := skel.find_bone("skirt.L.tip") >= 0
 	for c in body.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
 		var src := mi.mesh as ArrayMesh
@@ -305,14 +312,14 @@ func _clean_hem_weights(body: Node, skel: Skeleton3D) -> void:
 			var bones := arrays[Mesh.ARRAY_BONES] as PackedInt32Array
 			if bones != null and bones.size() >= 8:
 				# The packed arrays inside this Array are edited in place by the helpers.
-				if _dress_hem_lining(arrays, skirt, limb):
+				if _dress_hem_lining(arrays, skirt, limb, hem_edge):
 					touched = true
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			out.surface_set_material(s, src.surface_get_material(s))
 		if touched:
 			mi.mesh = out
 
-func _dress_hem_lining(arrays: Array, skirt: PackedByteArray, limb: PackedByteArray) -> bool:
+func _dress_hem_lining(arrays: Array, skirt: PackedByteArray, limb: PackedByteArray, hem_edge: bool) -> bool:
 	# The inside of the hem is a second layer of cloth skinned almost entirely to the feet, and
 	# some hem vertices are half-skinned to the shins. Both make the hem fly out past the boots
 	# when she runs. A limb-bound vertex that lies within a few millimetres of skirt-bound cloth
@@ -381,6 +388,47 @@ func _dress_hem_lining(arrays: Array, skirt: PackedByteArray, limb: PackedByteAr
 					bones[v * 4 + k] = bones[near * 4 + k]
 					weights[v * 4 + k] = weights[near * 4 + k]
 				changed = true
+	if hem_edge and _bind_hem_edge(src_verts, bones, weights, on_skirt, on_limb):
+		changed = true
+	# hand the edited copies back, so the rebuilt mesh is sure to carry them
+	arrays[Mesh.ARRAY_BONES] = bones
+	arrays[Mesh.ARRAY_WEIGHTS] = weights
+	return changed
+
+func _bind_hem_edge(src: PackedVector3Array, bones: PackedInt32Array, weights: PackedFloat32Array,
+		on_skirt: PackedFloat32Array, on_limb: PackedFloat32Array) -> bool:
+	# The last centimetre and a half of the hem came skinned to the shins, so every step dragged
+	# the bottom of the skirt out after the leg. Each of those vertices takes the weights of the
+	# nearest skirt cloth above it.
+	var cells := {}
+	for v in src.size():
+		if on_skirt[v] <= 0.5 or on_limb[v] > 0.05:
+			continue
+		var key := Vector3i((src[v] / HEM_EDGE_CELL).floor())
+		if not cells.has(key):
+			cells[key] = []
+		(cells[key] as Array).append(v)
+	var changed := false
+	for v in src.size():
+		var at := src[v]
+		if on_limb[v] <= 0.05 or on_skirt[v] > 0.05 or at.y < HEM_EDGE_LOW or at.y > HEM_EDGE_HIGH:
+			continue
+		var base := Vector3i((at / HEM_EDGE_CELL).floor())
+		var best := -1
+		var best_d := HEM_EDGE_CELL * HEM_EDGE_CELL
+		for dx in 3:
+			for dy in 3:
+				for dz in 3:
+					for i: int in cells.get(base + Vector3i(dx - 1, dy - 1, dz - 1), []):
+						var d := at.distance_squared_to(src[i])
+						if d < best_d:
+							best_d = d
+							best = i
+		if best >= 0:
+			for k in 4:
+				bones[v * 4 + k] = bones[best * 4 + k]
+				weights[v * 4 + k] = weights[best * 4 + k]
+			changed = true
 	return changed
 
 func _cell(p: Vector3) -> Vector3i:
