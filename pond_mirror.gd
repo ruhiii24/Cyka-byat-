@@ -1,0 +1,47 @@
+extends Node
+# A real (planar) reflection for the pond: a second camera, mirrored under the water, draws the
+# scene into a small picture that the water shader lays over itself. It only runs while she is
+# near the pond, at half size, and skips grass and flowers, so a phone can afford it.
+
+const RANGE := 24.0                      # metres from the pond where the reflection switches on
+const LAYERS := 0xFFFFF & ~(2 | 4)       # everything except grass/shells (2) and the pond (4)
+
+var center := Vector3.ZERO               # middle of the water surface
+var water: ShaderMaterial = null
+var _view := SubViewport.new()
+var _cam := Camera3D.new()
+
+
+func _ready() -> void:
+	process_priority = 100               # after the game camera has moved this frame
+	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_view)
+	_cam.cull_mask = LAYERS
+	_cam.far = 80.0
+	_view.add_child(_cam)
+	_cam.current = true
+	water.set_shader_parameter("mirror", _view.get_texture())
+
+
+func _process(_delta: float) -> void:
+	var main := get_viewport().get_camera_3d()
+	var near := main != null and main.global_position.distance_to(center) < RANGE
+	_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if near else SubViewport.UPDATE_DISABLED
+	water.set_shader_parameter("mirror_on", 1.0 if near else 0.0)
+	if not near:
+		return
+	var want := Vector2i(get_viewport().get_visible_rect().size * 0.5)
+	if _view.size != want:
+		_view.size = want
+	var t := main.global_transform
+	var x := t.basis.x
+	var y := t.basis.y
+	var z := t.basis.z
+	# position and axes flipped through the water plane; "up" is negated again so the camera
+	# is not inside out, which is why the shader reads the picture upside down
+	_cam.global_transform = Transform3D(
+			Basis(Vector3(x.x, -x.y, x.z), Vector3(-y.x, y.y, -y.z), Vector3(z.x, -z.y, z.z)),
+			Vector3(t.origin.x, 2.0 * center.y - t.origin.y, t.origin.z))
+	_cam.fov = main.fov
+	_cam.keep_aspect = main.keep_aspect
+	_cam.near = main.near

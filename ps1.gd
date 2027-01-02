@@ -106,6 +106,62 @@ const _THROUGH_LEAVES := """DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / P
 	float thin_edge = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	DIFFUSE_LIGHT += toward_sun * (0.35 + thin_edge) * 4.0 * vec3(1.0, 0.9, 0.45) * LIGHT_COLOR / PI;"""
 
+# The mirrored picture from pond_mirror.gd, stronger the flatter she looks across the water.
+const _REFLECTION := """
+	vec2 ripple = vec2(sin(world.z * 3.0 + TIME * 1.7), cos(world.x * 3.0 + TIME * 1.3)) * 0.006;
+	vec3 seen = texture(mirror, vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + ripple).rgb;
+	float shine_back = mirror_on * mix(0.3, 0.8, pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0));
+	ALBEDO *= 1.0 - shine_back;
+	EMISSION = EMISSION * (1.0 - shine_back) + seen * shine_back;"""
+
+const _STONE := """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back;
+
+uniform vec4 albedo : source_color = vec4(1.0);
+uniform sampler2D maps : filter_linear_mipmap, repeat_enable;   // rgb normal map, a roughness map
+
+varying vec3 world_at;
+
+void vertex() {
+	world_at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec4 clip = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	if (clip.w > 0.0001) {
+		clip.xy = (floor(clip.xy / clip.w * 150.0 + 0.5) / 150.0) * clip.w;
+	}
+	POSITION = clip;
+}
+
+void fragment() {
+	vec3 flat_n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	if (dot(flat_n, NORMAL) < 0.0) {
+		flat_n = -flat_n;
+	}
+	vec3 n = normalize((INV_VIEW_MATRIX * vec4(flat_n, 0.0)).xyz);
+	// laid on from three sides (triplanar), so no face needs UVs
+	vec3 w = pow(abs(n), vec3(4.0));
+	w /= w.x + w.y + w.z;
+	vec4 sx = texture(maps, world_at.zy * 0.8);
+	vec4 sy = texture(maps, world_at.xz * 0.8);
+	vec4 sz = texture(maps, world_at.xy * 0.8);
+	vec2 bx = sx.xy * 2.0 - 1.0;
+	vec2 by = sy.xy * 2.0 - 1.0;
+	vec2 bz = sz.xy * 2.0 - 1.0;
+	vec3 bump = vec3(0.0, bx.y, bx.x) * w.x + vec3(by.x, 0.0, by.y) * w.y + vec3(bz.x, bz.y, 0.0) * w.z;
+	n = normalize(n + bump);
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	ALBEDO = albedo.rgb * (1.0 + (bump.x + bump.y + bump.z) * 0.25);
+	ROUGHNESS = sx.a * w.x + sy.a * w.y + sz.a * w.z;
+}
+
+void light() {
+	float ndl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;
+	float glint = pow(clamp(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0, 1.0), mix(80.0, 6.0, ROUGHNESS));
+	SPECULAR_LIGHT += glint * (1.0 - ROUGHNESS) * step(0.001, ndl) * ATTENUATION * LIGHT_COLOR * 0.5;
+}
+"""
+
 const _CAUSTICS := """ROUGHNESS = 1.0;
 	vec3 world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec2 p = world.xz * 2.2;
@@ -258,6 +314,9 @@ static var _glow_cache: Dictionary = {}
 static var _leaf_shader: Shader = null
 static var _leaf_cache: Dictionary = {}
 static var _water_shader: Shader = null
+static var _stone_shader: Shader = null
+static var _stone_tex: ImageTexture = null
+static var _stone_cache: Dictionary = {}
 
 static func _shader(glow: bool) -> Shader:
 	if glow:
@@ -283,11 +342,53 @@ static func leaf(c: Color) -> ShaderMaterial:
 	_leaf_cache[key] = m
 	return m
 
+# Rock: the island material plus a normal map (bumps that catch the sun) and a roughness map
+# (damp patches that glint), both packed into one small texture made at start-up.
+static func stone(c: Color) -> ShaderMaterial:
+	var key := c.to_html()
+	if _stone_cache.has(key):
+		return _stone_cache[key] as ShaderMaterial
+	if _stone_shader == null:
+		_stone_shader = Shader.new()
+		_stone_shader.code = _STONE
+	var m := ShaderMaterial.new()
+	m.shader = _stone_shader
+	m.set_shader_parameter("albedo", _limited(c))
+	m.set_shader_parameter("maps", _stone_maps())
+	_stone_cache[key] = m
+	return m
+
+static func _stone_maps() -> ImageTexture:
+	if _stone_tex != null:
+		return _stone_tex
+	const SIZE := 64
+	var noise := FastNoiseLite.new()
+	noise.seed = 31
+	noise.frequency = 0.09
+	var bumps := noise.get_seamless_image(SIZE, SIZE)
+	noise.seed = 77
+	noise.frequency = 0.05
+	var damp := noise.get_seamless_image(SIZE, SIZE)
+	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGBA8)
+	for y in SIZE:
+		for x in SIZE:
+			var dx := bumps.get_pixel((x + 1) % SIZE, y).r - bumps.get_pixel((x + SIZE - 1) % SIZE, y).r
+			var dy := bumps.get_pixel(x, (y + 1) % SIZE).r - bumps.get_pixel(x, (y + SIZE - 1) % SIZE).r
+			var n := Vector3(-dx * 5.0, -dy * 5.0, 1.0).normalized()
+			var rough := lerpf(0.35, 0.95, smoothstep(0.35, 0.65, damp.get_pixel(x, y).r))
+			img.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5, rough))
+	img.generate_mipmaps()
+	_stone_tex = ImageTexture.create_from_image(img)
+	return _stone_tex
+
 # The pond: the island material with a moving net of caustic light drawn over it.
 static func water(c: Color) -> ShaderMaterial:
 	if _water_shader == null:
 		_water_shader = Shader.new()
-		_water_shader.code = _SOLID.replace("ROUGHNESS = 1.0;", _CAUSTICS)
+		_water_shader.code = _SOLID.replace("ROUGHNESS = 1.0;", _CAUSTICS + _REFLECTION).replace(
+				"uniform float tex_amount = 0.42;", """uniform float tex_amount = 0.42;
+uniform sampler2D mirror : source_color, filter_linear, repeat_disable;
+uniform float mirror_on = 0.0;""")
 	var m := mat(c).duplicate() as ShaderMaterial
 	m.shader = _water_shader
 	return m

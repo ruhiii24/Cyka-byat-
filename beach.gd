@@ -101,7 +101,9 @@ func _boulder(at: Vector2, r: float) -> void:
 	ball.height = r * 1.4
 	ball.radial_segments = 7
 	ball.rings = 3
-	_mesh(ball, ROCK.darkened(0.12), Vector3.ZERO, body).rotation.y = _rng.randf() * TAU
+	var rock := _mesh(ball, ROCK.darkened(0.12), Vector3.ZERO, body)
+	rock.material_override = PS1.stone(ROCK.darkened(0.12))
+	rock.rotation.y = _rng.randf() * TAU
 
 
 func _shells() -> void:
@@ -161,4 +163,5 @@ func _scatter(mesh: Mesh, mat: Material, spots: Array[Transform3D]) -> void:
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 45.0
+	mi.layers = 2
 	add_child(mi)

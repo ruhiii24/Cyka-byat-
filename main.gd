@@ -334,11 +334,17 @@ func _pond_and_forest() -> void:
 	pond.mesh = pm
 	pond.material_override = PS1.water(Color("436e8a"))
 	pond.position = Vector3(0, -0.15, -8)
+	pond.layers = 4   # left out of its own reflection
 	add_child(pond)
+	var mirror: Node = preload("res://pond_mirror.gd").new()
+	mirror.set("center", Vector3(0, -0.125, -8))
+	mirror.set("water", pond.material_override)
+	add_child(mirror)
 	# stepping stones straight across, tops just above the shore
 	for i in 9:
 		var x := 0.5 if i % 2 == 0 else -0.5
-		_add_cyl(Vector3(x, -0.7, 0.4 - i * 2.05), 0.85, 2.4, STONE.darkened(0.1))
+		var stone := _add_cyl(Vector3(x, -0.7, 0.4 - i * 2.05), 0.85, 2.4, STONE.darkened(0.1))
+		(stone.get_child(1) as MeshInstance3D).material_override = PS1.stone(STONE.darkened(0.1))
 	# trees framing the forest stretch, clear of the trail and the chests
 	for i in 55:
 		var p := Vector3(randf_range(-28, 28), 0, randf_range(5, 40))
@@ -488,6 +494,7 @@ func _add_scatter_chunks(mesh: Mesh, mat: Material, xforms: Array[Transform3D], 
 		mi.multimesh = mm
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.layers = 2   # not drawn in the pond reflection
 		# The wind sways blade tips up to ~0.2 m past the instance origin, so pad the culling box.
 		mi.custom_aabb = AABB(Vector3(key.x * SCATTER_CELL, -2.0, key.y * SCATTER_CELL), Vector3(SCATTER_CELL, 26.0, SCATTER_CELL)).grow(0.5)
 		mi.visibility_range_end = view_end
@@ -580,7 +587,12 @@ func _add_environment() -> void:
 	# Filmic rolls bright light off gently. Not ACES: it crushes the darks, and her kimono is near black.
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_white = 6.0
-	env.glow_enabled = false   # no bloom in 1998: the palette stays flat and readable
+	# A soft bloom on the brightest things only: sun glints, sky edges, light rays.
+	env.glow_enabled = true
+	env.glow_intensity = 0.5
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 0.85
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 0.82
 	env.adjustment_contrast = 1.06   # a touch crushed, like a composite signal losing detail
