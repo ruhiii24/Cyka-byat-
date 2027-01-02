@@ -16,8 +16,8 @@ var _rng := RandomNumberGenerator.new()
 func _ready() -> void:
 	_rng.seed = 48
 	_picnic(Vector3(-3.2, 0.0, 49.5))
-	for log in [[Vector2(7.5, 46.0), 35.0, 2.6], [Vector2(-10.0, 53.0), -20.0, 3.2], [Vector2(12.0, 57.0), 80.0, 2.0]]:
-		_driftwood(log[0], log[1], log[2])
+	for drift in [[Vector2(7.5, 46.0), 35.0, 2.6], [Vector2(-10.0, 53.0), -20.0, 3.2], [Vector2(12.0, 57.0), 80.0, 2.0]]:
+		_driftwood(drift[0], drift[1], drift[2])
 	for rock in [[Vector2(-13, 45), 1.1], [Vector2(-15, 47), 0.6], [Vector2(14, 49), 1.4],
 			[Vector2(16, 51), 0.7], [Vector2(-7, 61), 0.9], [Vector2(9, 63), 1.2], [Vector2(-18, 56), 1.5]]:
 		_boulder(rock[0], rock[1])
@@ -29,12 +29,12 @@ func _on_ground(x: float, z: float, up := 0.0) -> Vector3:
 	return Vector3(x, float(land.call("height", x, z)) + up, z)
 
 
-func _mesh(mesh: Mesh, color: Color, pos: Vector3, parent: Node3D = self) -> MeshInstance3D:
+func _mesh(mesh: Mesh, color: Color, pos: Vector3, parent: Node3D = null) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = PS1.mat(color)
 	mi.position = pos
-	parent.add_child(mi)
+	(parent if parent != null else self).add_child(mi)
 	return mi
 
 
