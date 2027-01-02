@@ -120,7 +120,7 @@ func _ready() -> void:
 	var pond_dressing: Node3D = preload("res://pond.gd").new()
 	pond_dressing.set("land", land)
 	add_child(pond_dressing)
-	for script in [preload("res://climb.gd")]:
+	for script in [preload("res://climb.gd"), preload("res://arena.gd")]:
 		var part: Node3D = script.new()
 		part.set("land", land)
 		add_child(part)
@@ -221,6 +221,10 @@ func _start_floor(i: int) -> void:
 	env.fog_density = f["fog"]
 	env.adjustment_saturation = f["sat"]
 	sun.light_color = f["sun"]
+	# a boss fight may have left the light dimmed
+	if _dusk != null:
+		_dusk.kill()
+	sun.light_energy = SUN_ENERGY
 	if _shaft_mat != null:
 		_shaft_mat.set_shader_parameter("color", f["sun"])
 
@@ -310,12 +314,30 @@ func _spawn_boss() -> void:
 	add_child(b)
 	boss_node = b
 	boss_alive = true
+	if floor_index == 0:
+		_darken_sky()
 	_update_hud()
 
 func _on_boss_died() -> void:
 	boss_alive = false
 	_update_hud()
 	_floor_clear.call_deferred()
+
+# The first guardian brings the weather with it: the sky sinks toward a bruised dusk while it
+# wakes. _start_floor puts the light back.
+const SUN_ENERGY := 0.90
+const STORM := Color("1c2742")   # the night sky of the last floor
+var _dusk: Tween = null
+
+func _darken_sky() -> void:
+	var horizon := sky_mat.sky_horizon_color.lerp(STORM, 0.65)
+	_dusk = create_tween().set_parallel(true)
+	_dusk.tween_property(sky_mat, "sky_top_color", sky_mat.sky_top_color.lerp(STORM, 0.75), 3.0)
+	_dusk.tween_property(sky_mat, "sky_horizon_color", horizon, 3.0)
+	_dusk.tween_property(sky_mat, "ground_horizon_color", horizon, 3.0)
+	_dusk.tween_property(env, "fog_light_color", horizon, 3.0)
+	_dusk.tween_property(env, "ambient_light_color", horizon.darkened(0.3), 3.0)
+	_dusk.tween_property(sun, "light_energy", 0.5, 3.0)
 
 func _update_hud() -> void:
 	var f: Dictionary = FLOORS[floor_index]
@@ -655,7 +677,7 @@ func _add_environment() -> void:
 	# A low sun: long raking shadows are most of what made those old rooms moody.
 	sun.rotation_degrees = Vector3(-32, -35, 0)
 	sun.light_color = Color("e6d2ae")
-	sun.light_energy = 0.90   # under 1.0 keeps the lit side off the clipping point
+	sun.light_energy = SUN_ENERGY   # under 1.0 keeps the lit side off the clipping point
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.5   # soft edges on the low sun's long shadows
 	# One shadow pass (not four cascades) out to 48 m. The old 120 m four-cascade
