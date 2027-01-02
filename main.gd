@@ -77,6 +77,11 @@ const HOLLOW_SPOTS: Array[Vector2] = [
 	Vector2(1, -22), Vector2(12, -43), Vector2(-7, 13), Vector2(-5, -58),
 ]
 
+# What the HUD says when she picks up the thing he dropped (what it is: still to be decided).
+const ITEM_TEXT := "Something of his.\nHe came this way."
+const ITEM_SPOT := Vector2(1.0, 30.0)
+
+var waiting_for_item := false
 var floor_index := 0
 var hollows_left := 0
 var player_node: Node3D = null
@@ -115,6 +120,9 @@ func _ready() -> void:
 	var beach: Node3D = preload("res://beach.gd").new()
 	beach.set("land", land)
 	add_child(beach)
+	var forest: Node3D = preload("res://forest.gd").new()
+	forest.set("land", land)
+	add_child(forest)
 	_add_grass_and_flowers()
 
 	var touch := preload("res://touch_controls.gd").new()
@@ -215,9 +223,28 @@ func _start_floor(i: int) -> void:
 
 	_clear_floor_nodes()
 	hollows_left = 0
-	_spawn_wave(int(f["hollows"]))
+	# on the first floor the Hollows only come once she has found what he dropped
+	waiting_for_item = i == 0
+	if waiting_for_item:
+		_drop_item()
+	else:
+		_spawn_wave(int(f["hollows"]))
 	_spawn_chest(f["chest"] as Vector3)
 	_update_hud()
+
+func _drop_item() -> void:
+	var item: Node3D = preload("res://dropped_item.gd").new()
+	item.position = Vector3(ITEM_SPOT.x, _ground(ITEM_SPOT.x, ITEM_SPOT.y), ITEM_SPOT.y)
+	item.set("player", player_node)
+	item.connect("found", _on_item_found)
+	add_child(item)
+
+func _on_item_found() -> void:
+	waiting_for_item = false
+	player_node.call("flash_mood", "sad", 3.0)
+	_spawn_wave(int(FLOORS[floor_index]["hollows"]))
+	hud.text = ITEM_TEXT
+	get_tree().create_timer(4.0).timeout.connect(_update_hud)
 
 func _spawn_wave(count: int) -> void:
 	var kinds := ["grunt", "beast", "brute", "wisp"]
@@ -286,6 +313,8 @@ func _update_hud() -> void:
 	var f: Dictionary = FLOORS[floor_index]
 	if boss_alive:
 		hud.text = "%s\nThe guardian is awake!\nswitch skills (right side) and cut it down" % f["name"]
+	elif waiting_for_item:
+		hud.text = "%s\nSomething is glinting on the forest trail." % f["name"]
 	elif hollows_left > 0:
 		hud.text = "%s\nGuards left: %d\nfind the glowing key chest" % [f["name"], hollows_left]
 	else:
